@@ -290,6 +290,47 @@ async def get_categories():
     return {"categories": cats}
 
 
+@api_router.get("/digest/today")
+async def daily_digest(user: dict = Depends(current_user)):
+    today = now_utc().strftime("%Y-%m-%d")
+    cached = await db.digests.find_one({"date": today}, {"_id": 0})
+    if cached:
+        return {"digest": cached}
+
+    arts = await db.articles.find({}, {"_id": 0}).sort("published_at", -1).limit(10).to_list(10)
+    if not arts:
+        raise HTTPException(status_code=404, detail="No articles available yet")
+
+    headlines = "\n".join(
+        [f"- {a.get('title')} ({a.get('source_name')}): {(a.get('summary') or '')[:200]}" for a in arts]
+    )
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"digest_{today}",
+            system_message=(
+                "You are an AI news editor writing a punchy daily briefing titled 'What happened in AI today'. "
+                "Given today's top headlines, write a cohesive 3-4 sentence narrative capturing the biggest themes "
+                "and why they matter. Be specific, neutral and engaging. Under 90 words. "
+                "No bullet points, no preamble, no title."
+            ),
+        ).with_model("openai", "gpt-5.5")
+        result = await chat.send_message(UserMessage(text=f"Today's top AI headlines:\n{headlines}"))
+        text = result if isinstance(result, str) else str(result)
+    except Exception as e:
+        logger.error(f"Digest generation failed: {e}")
+        raise HTTPException(status_code=502, detail="Daily digest service unavailable")
+
+    doc = {
+        "date": today,
+        "digest": text.strip(),
+        "article_count": len(arts),
+        "generated_at": now_utc().isoformat(),
+    }
+    await db.digests.insert_one(dict(doc))
+    return {"digest": doc}
+
+
 @api_router.get("/articles/featured")
 async def featured_articles(user: Optional[dict] = Depends(optional_user)):
     a = await db.articles.find_one({"featured": True}, {"_id": 0}, sort=[("published_at", -1)])
