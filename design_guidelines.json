@@ -1,0 +1,181 @@
+{
+  "app_name": "AI Daily",
+  "personality": "3 Editorial Mobile LIGHT",
+  "personality_one_liner": "An authoritative, magazine-like AI news experience balancing crisp readability with warm, tactile elegance.",
+  "color": {
+    "surface": "#FDFDFB",
+    "onSurface": "#1C1917",
+    "surfaceSecondary": "#F4F4F0",
+    "onSurfaceSecondary": "#44403C",
+    "surfaceTertiary": "#EAEAE5",
+    "onSurfaceTertiary": "#57534E",
+    "surfaceInverse": "#1C1917",
+    "onSurfaceInverse": "#FDFDFB",
+    "brand": "#A3432A",
+    "brandPrimary": "#A3432A",
+    "onBrandPrimary": "#FFFFFF",
+    "brandSecondary": "#C1634B",
+    "onBrandSecondary": "#FFFFFF",
+    "brandTertiary": "#EAD1CB",
+    "onBrandTertiary": "#872B13",
+    "success": "#2E5A44",
+    "onSuccess": "#FFFFFF",
+    "warning": "#A37B30",
+    "onWarning": "#FFFFFF",
+    "error": "#8A2E2E",
+    "onError": "#FFFFFF",
+    "info": "#44403C",
+    "onInfo": "#FFFFFF",
+    "border": "#E7E5DF",
+    "borderStrong": "#D6D3CB",
+    "divider": "#EAEAE5"
+  },
+  "typography": {
+    "displayFontFamily": "Playfair Display",
+    "textFontFamily": "Satoshi",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Use generous magazine-like vertical rhythms. Elements should breathe, allowing typography and whitespace to carry the visual hierarchy.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "pill": 999
+  },
+  "shadow_tier": 0,
+  "navigation": "bottom_tabs",
+  "icon_set": "Feather",
+  "glassmorphism": {
+    "enabled": "true",
+    "do's": [
+      "Apply to the bottom tab bar when content scrolls behind it.",
+      "Use on the 'Experience-First' paywall modal over a blurred article background.",
+      "Apply to bottom-sheet headers."
+    ],
+    "dont's": [
+      "Do not use on regular news cards or list rows.",
+      "Do not use behind standard form inputs.",
+      "Do not stack multiple glass elements on the same z-index."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Welcome",
+      "purpose": "Immersive entry point setting the editorial tone.",
+      "states": {
+        "loading": "Centered spinner",
+        "empty": "N/A",
+        "error": "Standard text with retry button"
+      },
+      "layout": "Full-bleed abstract background image with a vertical gradient scrim (transparent to surfaceInverse). Strong Playfair Display headline centered in the bottom 40%, paired with a wide, primary CTA button sticky at the safe-area bottom."
+    },
+    {
+      "name": "Auth",
+      "purpose": "Frictionless sign-in for personalization.",
+      "states": {
+        "loading": "Spinner on CTA",
+        "empty": "N/A",
+        "error": "Inline text below input"
+      },
+      "layout": "Clean top-down flow. Minimal header. Email input with label above, followed by 'Or' divider, and Apple/Google social login buttons featuring real logo PNGs."
+    },
+    {
+      "name": "Onboarding",
+      "purpose": "Collects user preferences for feed personalization via a card-based flow.",
+      "states": {
+        "loading": "Skeleton of question cards",
+        "empty": "N/A",
+        "error": "Toast overlay"
+      },
+      "layout": "Card-based steps acting like interactive editorial pages. Top safe-area progress indicator. Large serif typography for questions (e.g., 'What are you tracking?'). Selectable chips/cards for topics (Models, Tools, Research). 'Next' primary CTA sticky at the bottom."
+    },
+    {
+      "name": "Home Feed",
+      "purpose": "Personalized discovery of the latest AI news.",
+      "states": {
+        "loading": "Skeleton rows (thumbnail on right, text lines on left)",
+        "empty": "Illustration + 'No news matches your filters yet' + clear filters CTA",
+        "error": "Readable error message + 'Refresh' CTA"
+      },
+      "layout": "Minimal top nav (centered logo/title). Horizontal scrollable topic chips (surfaceSecondary, pill radius). One featured 'Hero' article at the top (large image with gradient scrim + overlaid text). Followed by a list of articles: left side bold Satoshi/Playfair headline + compact author/source metadata, right side small md-radius thumbnail image. Sticky bottom tab bar."
+    },
+    {
+      "name": "Article Detail",
+      "purpose": "Deep reading experience with an AI-generated summary.",
+      "states": {
+        "loading": "Skeleton text blocks",
+        "empty": "N/A",
+        "error": "Full-screen error + Back button"
+      },
+      "layout": "Large immersive header image. Below, a distinct 'AI Takeaway' box (brandTertiary bg, sm radius) summarizing the content. The body text below uses Satoshi with xl spacing. Sticky bottom action bar (share, bookmark, back)."
+    },
+    {
+      "name": "Premium Paywall",
+      "purpose": "Elegant upsell screen for the 7-day free trial.",
+      "states": {
+        "loading": "N/A",
+        "empty": "N/A",
+        "error": "Payment failed toast"
+      },
+      "layout": "An 'Experience-First' paywall. Blurred article background underneath a clean modal. Playfair Display headline ('Experience the Full Insight'). Visual grid or list of features (Ad-free, AI summaries). Prominent primary CTA ('Start 7-Day Free Trial') and a subtle secondary 'Restore Purchases' link."
+    }
+  ],
+  "images": {
+    "welcome_hero": {
+      "url": "https://images.unsplash.com/photo-1677442135703-1787eea5ce01?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2NDF8MHwxfHNlYXJjaHwyfHxhcnRpZmljaWFsJTIwaW50ZWxsaWdlbmNlJTIwdGVjaG5vbG9neSUyMGFic3RyYWN0fGVufDB8fHx8MTc4Mjc5MjQ1NXww&ixlib=rb-4.1.0&q=85",
+      "alt": "Abstract brain tech background for welcome screen"
+    },
+    "thumbnail_placeholder_1": {
+      "url": "https://images.unsplash.com/photo-1674027444485-cec3da58eef4?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2NDF8MHwxfHNlYXJjaHwxfHxhcnRpZmljaWFsJTIwaW50ZWxsaWdlbmNlJTIwdGVjaG5vbG9neSUyMGFic3RyYWN0fGVufDB8fHx8MTc4Mjc5MjQ1NXww&ixlib=rb-4.1.0&q=85",
+      "alt": "Tech server sphere placeholder"
+    },
+    "apple_logo": {
+      "url": "https://images.unsplash.com/photo-1621768216002-5ac171876625?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NzZ8MHwxfHNlYXJjaHwxfHxhcHBsZSUyMGxvZ28lMjB0cmFuc3BhcmVudCUyMHBuZ3xlbnwwfHx8fDE3ODI3OTI0ODN8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "Apple logo"
+    },
+    "google_logo": {
+      "url": "https://images.unsplash.com/photo-1662947190722-5d272f82a526?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2MTJ8MHwxfHNlYXJjaHwxfHxnb29nbGUlMjBsb2dvJTIwdHJhbnNwYXJlbnQlMjBwbmd8ZW58MHx8fHwxNzgyNzkyNDgzfDA&ixlib=rb-4.1.0&q=85",
+      "alt": "Google logo"
+    },
+    "openai_logo": {
+      "url": "https://images.unsplash.com/photo-1782414963066-2aab3094fd43?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1Mjh8MHwxfHNlYXJjaHwxfHxvcGVuYWklMjBsb2dvJTIwcG5nfGVufDB8fHx8MTc4Mjc5MjQ4M3ww&ixlib=rb-4.1.0&q=85",
+      "alt": "OpenAI Logo"
+    }
+  },
+  "instructions_to_main_agent": [
+    "Strictly follow the 'Editorial Mobile LIGHT' personality. Do NOT inject heavy shadows, floating material cards, or default iOS indigo colors.",
+    "Implement the 'Experience-First' paywall pattern: blur the underlying article content and present a clean, elegant modal that focuses on the value (AI Summaries, Ad-free) instead of aggressive pricing.",
+    "For the Home Feed list, enforce the user's layout choice: left side bold headline and compact metadata, right side rounded thumbnail card.",
+    "The AI Summary box in Article Detail must use the `brandTertiary` background to distinguish it from the main editorial content.",
+    "Always apply the mandatory top-to-bottom gradient scrim (transparent to `surfaceInverse`) when overlaying text on the Welcome Hero image or Featured Article cards to guarantee readability.",
+    "Use real PNG logos from the images block for Apple/Google sign-in and source identifiers (like OpenAI).",
+    "Maintain generous padding (`lg` or `xl`) around main text blocks to reinforce the editorial feel."
+  ]
+}
