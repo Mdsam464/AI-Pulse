@@ -1,58 +1,765 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, Header, Depends
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
+import re
+import asyncio
+import hashlib
 import logging
-from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
 import uuid
-from datetime import datetime
+from pathlib import Path
+from pydantic import BaseModel, Field, EmailStr
+from typing import List, Optional
+from datetime import datetime, timezone, timedelta
 
+import bcrypt
+import jwt
+import httpx
+import feedparser
+
+from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
+JWT_SECRET = os.environ['JWT_SECRET']
+EMERGENT_LLM_KEY = os.environ['EMERGENT_LLM_KEY']
+EMERGENT_SESSION_API = os.environ['EMERGENT_SESSION_API']
 
-# Create a router with the /api prefix
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger("aidaily")
+
+app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
+FREE_SUMMARY_LIMIT = 3
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+# ----------------------------------------------------------------------------
+# Helpers
+# ----------------------------------------------------------------------------
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+def now_utc():
+    return datetime.now(timezone.utc)
 
-# Add your routes to the router instead of directly to app
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def make_token(user_id: str) -> str:
+    payload = {"user_id": user_id, "exp": now_utc() + timedelta(days=30)}
+    return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+
+
+def hash_pw(pw: str) -> str:
+    return bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_pw(pw: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(pw.encode(), hashed.encode())
+    except Exception:
+        return False
+
+
+def is_premium_active(user: dict) -> bool:
+    sub = user.get("subscription") or {}
+    if sub.get("status") not in ("trial", "active"):
+        return False
+    expires = sub.get("expires_at")
+    if expires:
+        try:
+            exp_dt = datetime.fromisoformat(expires)
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            return exp_dt > now_utc()
+        except Exception:
+            return False
+    return True
+
+
+def public_user(user: dict) -> dict:
+    return {
+        "id": user["user_id"],
+        "email": user.get("email"),
+        "name": user.get("name"),
+        "picture": user.get("picture"),
+        "is_admin": user.get("is_admin", False),
+        "onboarding_completed": user.get("onboarding_completed", False),
+        "onboarding": user.get("onboarding"),
+        "is_premium": is_premium_active(user),
+        "subscription": user.get("subscription"),
+        "summary_count": user.get("summary_count", 0),
+    }
+
+
+async def get_user_by_token(authorization: Optional[str]) -> Optional[dict]:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    token = authorization.split(" ", 1)[1]
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except Exception:
+        return None
+    user = await db.users.find_one({"user_id": payload.get("user_id")}, {"_id": 0})
+    return user
+
+
+async def current_user(authorization: Optional[str] = Header(None)) -> dict:
+    user = await get_user_by_token(authorization)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return user
+
+
+async def optional_user(authorization: Optional[str] = Header(None)) -> Optional[dict]:
+    return await get_user_by_token(authorization)
+
+
+async def admin_user(authorization: Optional[str] = Header(None)) -> dict:
+    user = await current_user(authorization)
+    if not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
+# ----------------------------------------------------------------------------
+# Models
+# ----------------------------------------------------------------------------
+
+class RegisterBody(BaseModel):
+    email: EmailStr
+    password: str
+    name: Optional[str] = None
+
+
+class LoginBody(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class GoogleBody(BaseModel):
+    session_id: str
+
+
+class OnboardingBody(BaseModel):
+    user_type: str
+    content_types: List[str] = []
+    interests: List[str] = []
+    alert_mode: str = "push"
+    frequency: str = "daily"
+
+
+class SourceBody(BaseModel):
+    name: str
+    url: str
+    category: Optional[str] = "general"
+
+
+class NotifPrefBody(BaseModel):
+    alert_mode: str
+    breaking_news: bool = True
+    daily_digest: bool = True
+    email_alerts: bool = False
+
+
+# ----------------------------------------------------------------------------
+# Auth endpoints
+# ----------------------------------------------------------------------------
+
+@api_router.post("/auth/register")
+async def register(body: RegisterBody):
+    existing = await db.users.find_one({"email": body.email.lower()})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    uid = new_id("user")
+    user = {
+        "user_id": uid,
+        "email": body.email.lower(),
+        "name": body.name or body.email.split("@")[0],
+        "password": hash_pw(body.password),
+        "picture": None,
+        "is_admin": False,
+        "onboarding_completed": False,
+        "onboarding": None,
+        "subscription": {"status": "none"},
+        "summary_count": 0,
+        "created_at": now_utc().isoformat(),
+    }
+    await db.users.insert_one(user)
+    return {"token": make_token(uid), "user": public_user(user)}
+
+
+@api_router.post("/auth/login")
+async def login(body: LoginBody):
+    user = await db.users.find_one({"email": body.email.lower()}, {"_id": 0})
+    if not user or not user.get("password") or not verify_pw(body.password, user["password"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    return {"token": make_token(user["user_id"]), "user": public_user(user)}
+
+
+@api_router.post("/auth/google")
+async def google_auth(body: GoogleBody):
+    async with httpx.AsyncClient(timeout=20) as http:
+        resp = await http.get(EMERGENT_SESSION_API, headers={"X-Session-ID": body.session_id})
+    if resp.status_code != 200:
+        raise HTTPException(status_code=401, detail="Invalid Google session")
+    data = resp.json()
+    email = (data.get("email") or "").lower()
+    if not email:
+        raise HTTPException(status_code=401, detail="No email from Google")
+    user = await db.users.find_one({"email": email}, {"_id": 0})
+    if not user:
+        uid = new_id("user")
+        user = {
+            "user_id": uid,
+            "email": email,
+            "name": data.get("name") or email.split("@")[0],
+            "password": None,
+            "picture": data.get("picture"),
+            "is_admin": False,
+            "onboarding_completed": False,
+            "onboarding": None,
+            "subscription": {"status": "none"},
+            "summary_count": 0,
+            "created_at": now_utc().isoformat(),
+        }
+        await db.users.insert_one(user)
+    return {"token": make_token(user["user_id"]), "user": public_user(user)}
+
+
+@api_router.get("/auth/me")
+async def me(user: dict = Depends(current_user)):
+    return {"user": public_user(user)}
+
+
+@api_router.post("/auth/logout")
+async def logout(user: dict = Depends(current_user)):
+    return {"ok": True}
+
+
+# ----------------------------------------------------------------------------
+# Onboarding / profile
+# ----------------------------------------------------------------------------
+
+@api_router.post("/onboarding")
+async def save_onboarding(body: OnboardingBody, user: dict = Depends(current_user)):
+    onboarding = body.dict()
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": {"onboarding": onboarding, "onboarding_completed": True}},
+    )
+    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return {"user": public_user(updated)}
+
+
+@api_router.get("/profile")
+async def profile(user: dict = Depends(current_user)):
+    bm = await db.bookmarks.count_documents({"user_id": user["user_id"]})
+    return {"user": public_user(user), "bookmark_count": bm}
+
+
+# ----------------------------------------------------------------------------
+# Articles / feed
+# ----------------------------------------------------------------------------
+
+def article_public(a: dict, bookmarked_ids: set = None) -> dict:
+    return {
+        "id": a["article_id"],
+        "title": a.get("title"),
+        "summary": a.get("summary"),
+        "url": a.get("url"),
+        "source_name": a.get("source_name"),
+        "image_url": a.get("image_url"),
+        "category": a.get("category"),
+        "published_at": a.get("published_at"),
+        "featured": a.get("featured", False),
+        "has_ai_summary": bool(a.get("ai_summary")),
+        "bookmarked": (a["article_id"] in bookmarked_ids) if bookmarked_ids is not None else False,
+    }
+
+
+@api_router.get("/categories")
+async def get_categories():
+    cats = await db.categories.find({}, {"_id": 0}).to_list(100)
+    return {"categories": cats}
+
+
+@api_router.get("/articles/featured")
+async def featured_articles(user: Optional[dict] = Depends(optional_user)):
+    a = await db.articles.find_one({"featured": True}, {"_id": 0}, sort=[("published_at", -1)])
+    if not a:
+        a = await db.articles.find_one({}, {"_id": 0}, sort=[("published_at", -1)])
+    if not a:
+        return {"article": None}
+    return {"article": article_public(a)}
+
+
+@api_router.get("/articles")
+async def list_articles(
+    category: Optional[str] = None,
+    search: Optional[str] = None,
+    featured: Optional[bool] = None,
+    limit: int = 30,
+    skip: int = 0,
+    user: Optional[dict] = Depends(optional_user),
+):
+    query = {}
+    if category and category != "all":
+        query["category"] = category
+    if featured is not None:
+        query["featured"] = featured
+    if search:
+        query["$or"] = [
+            {"title": {"$regex": re.escape(search), "$options": "i"}},
+            {"summary": {"$regex": re.escape(search), "$options": "i"}},
+        ]
+
+    bookmarked_ids = set()
+    if user:
+        bms = await db.bookmarks.find({"user_id": user["user_id"]}, {"_id": 0, "article_id": 1}).to_list(1000)
+        bookmarked_ids = {b["article_id"] for b in bms}
+
+    # Personalized ordering: boost articles in user's interest categories
+    interests = []
+    if user and user.get("onboarding"):
+        interests = [i.lower() for i in (user["onboarding"].get("interests") or [])]
+
+    cursor = db.articles.find(query, {"_id": 0}).sort("published_at", -1).skip(skip).limit(limit)
+    items = await cursor.to_list(limit)
+
+    if interests and not search:
+        def score(a):
+            return 1 if (a.get("category", "").lower() in interests) else 0
+        items.sort(key=score, reverse=True)
+
+    return {"articles": [article_public(a, bookmarked_ids) for a in items]}
+
+
+@api_router.get("/articles/{article_id}")
+async def article_detail(article_id: str, user: Optional[dict] = Depends(optional_user)):
+    a = await db.articles.find_one({"article_id": article_id}, {"_id": 0})
+    if not a:
+        raise HTTPException(status_code=404, detail="Article not found")
+    bookmarked = False
+    if user:
+        bm = await db.bookmarks.find_one({"user_id": user["user_id"], "article_id": article_id})
+        bookmarked = bool(bm)
+    pub = article_public(a)
+    pub["content"] = a.get("content") or a.get("summary")
+    pub["ai_summary"] = a.get("ai_summary")
+    pub["bookmarked"] = bookmarked
+    return {"article": pub}
+
+
+@api_router.post("/articles/{article_id}/summarize")
+async def summarize_article(article_id: str, user: dict = Depends(current_user)):
+    a = await db.articles.find_one({"article_id": article_id}, {"_id": 0})
+    if not a:
+        raise HTTPException(status_code=404, detail="Article not found")
+
+    if a.get("ai_summary"):
+        return {"ai_summary": a["ai_summary"], "cached": True}
+
+    premium = is_premium_active(user)
+    if not premium and user.get("summary_count", 0) >= FREE_SUMMARY_LIMIT:
+        raise HTTPException(status_code=402, detail="Free summary limit reached. Upgrade to Premium for unlimited AI summaries.")
+
+    source_text = (a.get("content") or a.get("summary") or a.get("title") or "")[:6000]
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"summary_{article_id}",
+            system_message="You are an expert AI news editor. Write concise, neutral summaries of AI news articles. Output 3 short bullet-style takeaways (each on a new line starting with '• '), then a one-sentence 'Why it matters:' line. Keep it under 110 words total. No preamble.",
+        ).with_model("openai", "gpt-5.5")
+        msg = UserMessage(text=f"Title: {a.get('title')}\n\nArticle:\n{source_text}")
+        result = await chat.send_message(msg)
+        ai_summary = result if isinstance(result, str) else str(result)
+    except Exception as e:
+        logger.error(f"Summary generation failed: {e}")
+        raise HTTPException(status_code=502, detail="AI summary service unavailable")
+
+    await db.articles.update_one({"article_id": article_id}, {"$set": {"ai_summary": ai_summary}})
+    if not premium:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"summary_count": 1}})
+    return {"ai_summary": ai_summary, "cached": False}
+
+
+# ----------------------------------------------------------------------------
+# Bookmarks
+# ----------------------------------------------------------------------------
+
+@api_router.get("/bookmarks")
+async def get_bookmarks(user: dict = Depends(current_user)):
+    bms = await db.bookmarks.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    ids = [b["article_id"] for b in bms]
+    articles = await db.articles.find({"article_id": {"$in": ids}}, {"_id": 0}).to_list(500)
+    by_id = {a["article_id"]: a for a in articles}
+    ordered = [article_public(by_id[i], set(ids)) for i in ids if i in by_id]
+    return {"articles": ordered}
+
+
+@api_router.post("/bookmarks/{article_id}")
+async def add_bookmark(article_id: str, user: dict = Depends(current_user)):
+    a = await db.articles.find_one({"article_id": article_id})
+    if not a:
+        raise HTTPException(status_code=404, detail="Article not found")
+    await db.bookmarks.update_one(
+        {"user_id": user["user_id"], "article_id": article_id},
+        {"$set": {"user_id": user["user_id"], "article_id": article_id, "created_at": now_utc().isoformat()}},
+        upsert=True,
+    )
+    return {"ok": True, "bookmarked": True}
+
+
+@api_router.delete("/bookmarks/{article_id}")
+async def remove_bookmark(article_id: str, user: dict = Depends(current_user)):
+    await db.bookmarks.delete_one({"user_id": user["user_id"], "article_id": article_id})
+    return {"ok": True, "bookmarked": False}
+
+
+# ----------------------------------------------------------------------------
+# Notification preferences
+# ----------------------------------------------------------------------------
+
+@api_router.get("/notifications/preferences")
+async def get_notif_prefs(user: dict = Depends(current_user)):
+    prefs = await db.notification_preferences.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not prefs:
+        prefs = {
+            "user_id": user["user_id"],
+            "alert_mode": (user.get("onboarding") or {}).get("alert_mode", "push"),
+            "breaking_news": True,
+            "daily_digest": True,
+            "email_alerts": False,
+        }
+    return {"preferences": prefs}
+
+
+@api_router.put("/notifications/preferences")
+async def set_notif_prefs(body: NotifPrefBody, user: dict = Depends(current_user)):
+    prefs = {"user_id": user["user_id"], **body.dict()}
+    await db.notification_preferences.update_one(
+        {"user_id": user["user_id"]}, {"$set": prefs}, upsert=True
+    )
+    return {"preferences": prefs}
+
+
+# ----------------------------------------------------------------------------
+# Subscription (mock billing — 7-day free trial)
+# ----------------------------------------------------------------------------
+
+@api_router.get("/subscription")
+async def get_subscription(user: dict = Depends(current_user)):
+    return {"subscription": user.get("subscription"), "is_premium": is_premium_active(user)}
+
+
+@api_router.post("/subscription/start-trial")
+async def start_trial(user: dict = Depends(current_user)):
+    sub = user.get("subscription") or {}
+    if sub.get("status") in ("trial", "active"):
+        raise HTTPException(status_code=400, detail="Subscription already active")
+    new_sub = {
+        "status": "trial",
+        "plan": "premium",
+        "started_at": now_utc().isoformat(),
+        "expires_at": (now_utc() + timedelta(days=7)).isoformat(),
+        "trial": True,
+    }
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"subscription": new_sub}})
+    return {"subscription": new_sub, "is_premium": True}
+
+
+@api_router.post("/subscription/cancel")
+async def cancel_subscription(user: dict = Depends(current_user)):
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"subscription": {"status": "cancelled"}}})
+    return {"subscription": {"status": "cancelled"}, "is_premium": False}
+
+
+# ----------------------------------------------------------------------------
+# Admin
+# ----------------------------------------------------------------------------
+
+@api_router.get("/admin/stats")
+async def admin_stats(user: dict = Depends(admin_user)):
+    return {
+        "users": await db.users.count_documents({}),
+        "articles": await db.articles.count_documents({}),
+        "sources": await db.news_sources.count_documents({}),
+        "premium_users": await db.users.count_documents({"subscription.status": {"$in": ["trial", "active"]}}),
+        "summaries": await db.articles.count_documents({"ai_summary": {"$ne": None}}),
+    }
+
+
+@api_router.get("/admin/sources")
+async def admin_get_sources(user: dict = Depends(admin_user)):
+    sources = await db.news_sources.find({}, {"_id": 0}).to_list(200)
+    return {"sources": sources}
+
+
+@api_router.post("/admin/sources")
+async def admin_add_source(body: SourceBody, user: dict = Depends(admin_user)):
+    src = {
+        "source_id": new_id("src"),
+        "name": body.name,
+        "url": body.url,
+        "category": body.category or "general",
+        "active": True,
+        "created_at": now_utc().isoformat(),
+        "last_status": "pending",
+    }
+    await db.news_sources.insert_one(src)
+    src.pop("_id", None)
+    return {"source": src}
+
+
+@api_router.delete("/admin/sources/{source_id}")
+async def admin_delete_source(source_id: str, user: dict = Depends(admin_user)):
+    await db.news_sources.delete_one({"source_id": source_id})
+    return {"ok": True}
+
+
+@api_router.post("/admin/ingest")
+async def admin_ingest(user: dict = Depends(admin_user)):
+    count = await ingest_all_sources()
+    return {"ok": True, "ingested": count}
+
+
+@api_router.get("/admin/logs")
+async def admin_logs(user: dict = Depends(admin_user)):
+    logs = await db.admin_logs.find({}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    return {"logs": logs}
+
+
+@api_router.post("/admin/articles/{article_id}/feature")
+async def admin_feature(article_id: str, user: dict = Depends(admin_user)):
+    a = await db.articles.find_one({"article_id": article_id}, {"_id": 0})
+    if not a:
+        raise HTTPException(status_code=404, detail="Article not found")
+    new_val = not a.get("featured", False)
+    await db.articles.update_one({"article_id": article_id}, {"$set": {"featured": new_val}})
+    return {"ok": True, "featured": new_val}
+
+
+@api_router.get("/admin/categories")
+async def admin_categories(user: dict = Depends(admin_user)):
+    cats = await db.categories.find({}, {"_id": 0}).to_list(100)
+    return {"categories": cats}
+
+
+# ----------------------------------------------------------------------------
+# RSS Ingestion
+# ----------------------------------------------------------------------------
+
+DEFAULT_SOURCES = [
+    {"name": "TechCrunch AI", "url": "https://techcrunch.com/category/artificial-intelligence/feed/", "category": "tools"},
+    {"name": "VentureBeat AI", "url": "https://venturebeat.com/category/ai/feed/", "category": "startups"},
+    {"name": "MIT Technology Review", "url": "https://www.technologyreview.com/feed/", "category": "research"},
+    {"name": "The Verge", "url": "https://www.theverge.com/rss/index.xml", "category": "tools"},
+    {"name": "Hugging Face Blog", "url": "https://huggingface.co/blog/feed.xml", "category": "models"},
+    {"name": "Wired AI", "url": "https://www.wired.com/feed/tag/ai/latest/rss", "category": "research"},
+]
+
+DEFAULT_CATEGORIES = [
+    {"slug": "models", "name": "Models", "icon": "cpu"},
+    {"slug": "tools", "name": "Tools", "icon": "tool"},
+    {"slug": "research", "name": "Research", "icon": "book-open"},
+    {"slug": "startups", "name": "Startups", "icon": "trending-up"},
+]
+
+CATEGORY_KEYWORDS = {
+    "models": ["gpt", "llm", "language model", "claude", "gemini", "llama", "mistral", "foundation model", "diffusion", "sora", "model release", "multimodal", "neural network"],
+    "research": ["research", "paper", "study", "arxiv", "benchmark", "breakthrough", "scientists", "university", "dataset", "experiment"],
+    "startups": ["startup", "funding", "raises", "venture", "seed round", "series a", "series b", "acquisition", "valuation", "investment", "million", "billion"],
+    "tools": ["tool", "app", "launch", "release", "feature", "api", "platform", "plugin", "assistant", "copilot", "integration"],
+}
+
+PLACEHOLDER_IMG = "https://images.unsplash.com/photo-1674027444485-cec3da58eef4?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2NDF8MHwxfHNlYXJjaHwxfHxhcnRpZmljaWFsJTIwaW50ZWxsaWdlbmNlJTIwdGVjaG5vbG9neSUyMGFic3RyYWN0fGVufDB8fHx8MTc4Mjc5MjQ1NXww&ixlib=rb-4.1.0&q=85"
+
+
+def strip_html(text: str) -> str:
+    if not text:
+        return ""
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+def categorize(title: str, summary: str, default: str) -> str:
+    text = f"{title} {summary}".lower()
+    scores = {}
+    for cat, kws in CATEGORY_KEYWORDS.items():
+        scores[cat] = sum(1 for kw in kws if kw in text)
+    best = max(scores, key=scores.get)
+    if scores[best] == 0:
+        return default if default in CATEGORY_KEYWORDS else "tools"
+    return best
+
+
+def extract_image(entry) -> Optional[str]:
+    try:
+        if entry.get("media_content"):
+            url = entry["media_content"][0].get("url")
+            if url:
+                return url
+        if entry.get("media_thumbnail"):
+            url = entry["media_thumbnail"][0].get("url")
+            if url:
+                return url
+        for link in entry.get("links", []):
+            if link.get("type", "").startswith("image"):
+                return link.get("href")
+        content = entry.get("summary", "") or ""
+        m = re.search(r'<img[^>]+src="([^"]+)"', content)
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    return None
+
+
+def parse_published(entry) -> str:
+    try:
+        if entry.get("published_parsed"):
+            import calendar
+            ts = calendar.timegm(entry["published_parsed"])
+            return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+    except Exception:
+        pass
+    return now_utc().isoformat()
+
+
+async def ingest_source(src: dict) -> int:
+    try:
+        feed = await asyncio.to_thread(feedparser.parse, src["url"])
+    except Exception as e:
+        await db.admin_logs.insert_one({
+            "source_name": src["name"], "status": "error",
+            "message": str(e)[:300], "created_at": now_utc().isoformat(),
+        })
+        await db.news_sources.update_one({"source_id": src.get("source_id")}, {"$set": {"last_status": "error"}})
+        return 0
+
+    added = 0
+    for entry in feed.entries[:25]:
+        link = entry.get("link")
+        if not link:
+            continue
+        article_id = "art_" + hashlib.md5(link.encode()).hexdigest()[:16]
+        existing = await db.articles.find_one({"article_id": article_id}, {"_id": 0, "article_id": 1})
+        if existing:
+            continue
+        title = strip_html(entry.get("title", "Untitled"))
+        raw_summary = strip_html(entry.get("summary", "") or entry.get("description", ""))
+        summary = raw_summary[:400]
+        content = raw_summary[:4000]
+        category = categorize(title, raw_summary, src.get("category", "tools"))
+        doc = {
+            "article_id": article_id,
+            "title": title,
+            "summary": summary,
+            "content": content,
+            "url": link,
+            "source_name": src["name"],
+            "image_url": extract_image(entry) or PLACEHOLDER_IMG,
+            "category": category,
+            "published_at": parse_published(entry),
+            "featured": False,
+            "ai_summary": None,
+            "created_at": now_utc().isoformat(),
+        }
+        await db.articles.insert_one(doc)
+        added += 1
+
+    await db.admin_logs.insert_one({
+        "source_name": src["name"], "status": "success",
+        "message": f"Ingested {added} new articles", "created_at": now_utc().isoformat(),
+    })
+    await db.news_sources.update_one({"source_id": src.get("source_id")}, {"$set": {"last_status": "success"}})
+    return added
+
+
+async def ingest_all_sources() -> int:
+    sources = await db.news_sources.find({"active": True}, {"_id": 0}).to_list(200)
+    total = 0
+    for src in sources:
+        total += await ingest_source(src)
+    # mark newest article featured if none featured
+    has_featured = await db.articles.find_one({"featured": True})
+    if not has_featured:
+        newest = await db.articles.find_one({}, sort=[("published_at", -1)])
+        if newest:
+            await db.articles.update_one({"article_id": newest["article_id"]}, {"$set": {"featured": True}})
+    logger.info(f"Ingestion complete: {total} new articles")
+    return total
+
+
+# ----------------------------------------------------------------------------
+# Startup
+# ----------------------------------------------------------------------------
+
+async def seed():
+    # indexes
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("user_id", unique=True)
+    await db.articles.create_index("article_id", unique=True)
+    await db.articles.create_index("published_at")
+
+    # admin user
+    admin_email = "admin@aidaily.com"
+    existing_admin = await db.users.find_one({"email": admin_email})
+    if not existing_admin:
+        await db.users.insert_one({
+            "user_id": new_id("user"),
+            "email": admin_email,
+            "name": "AI Daily Admin",
+            "password": hash_pw("Admin123!"),
+            "picture": None,
+            "is_admin": True,
+            "onboarding_completed": True,
+            "onboarding": {"user_type": "Builder", "interests": ["models", "tools"], "alert_mode": "push"},
+            "subscription": {"status": "active", "plan": "premium", "expires_at": (now_utc() + timedelta(days=3650)).isoformat()},
+            "summary_count": 0,
+            "created_at": now_utc().isoformat(),
+        })
+
+    # categories
+    if await db.categories.count_documents({}) == 0:
+        await db.categories.insert_many([dict(c) for c in DEFAULT_CATEGORIES])
+
+    # sources
+    if await db.news_sources.count_documents({}) == 0:
+        for s in DEFAULT_SOURCES:
+            await db.news_sources.insert_one({
+                "source_id": new_id("src"), **s, "active": True,
+                "last_status": "pending", "created_at": now_utc().isoformat(),
+            })
+
+
+@app.on_event("startup")
+async def startup():
+    await seed()
+    # ingest in background so startup isn't blocked
+    async def bg():
+        try:
+            count = await db.articles.count_documents({})
+            if count < 10:
+                await ingest_all_sources()
+        except Exception as e:
+            logger.error(f"Background ingest failed: {e}")
+    asyncio.create_task(bg())
+
+
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "AI Daily API", "status": "ok"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
-
-# Include the router in the main app
 app.include_router(api_router)
 
 app.add_middleware(
@@ -63,12 +770,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
