@@ -769,6 +769,24 @@ async def seed():
             "created_at": now_utc().isoformat(),
         })
 
+    # demo / reviewer account (for Google Play & App Store review — reaches all gated screens)
+    demo_email = "review@aipulse.app"
+    existing_demo = await db.users.find_one({"email": demo_email})
+    if not existing_demo:
+        await db.users.insert_one({
+            "user_id": new_id("user"),
+            "email": demo_email,
+            "name": "App Reviewer",
+            "password": hash_pw("Review2026!"),
+            "picture": None,
+            "is_admin": False,
+            "onboarding_completed": True,
+            "onboarding": {"user_type": "Enthusiast", "content_types": ["quick", "deep"], "interests": ["models", "tools", "research", "startups"], "alert_mode": "push", "frequency": "daily"},
+            "subscription": {"status": "active", "plan": "premium", "expires_at": (now_utc() + timedelta(days=3650)).isoformat()},
+            "summary_count": 0,
+            "created_at": now_utc().isoformat(),
+        })
+
     # categories
     if await db.categories.count_documents({}) == 0:
         await db.categories.insert_many([dict(c) for c in DEFAULT_CATEGORIES])
