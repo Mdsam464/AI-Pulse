@@ -36,6 +36,7 @@ export default function RootLayout() {
             <Stack.Screen name="article/[id]" />
             <Stack.Screen name="paywall" options={{ presentation: "modal" }} />
             <Stack.Screen name="admin/index" />
+            <Stack.Screen name="contact" />
           </Stack>
         </AuthProvider>
       </SafeAreaProvider>

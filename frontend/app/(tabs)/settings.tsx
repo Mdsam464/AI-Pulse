@@ -106,6 +106,11 @@ export default function Settings() {
           <Text style={styles.linkText}>Manage Subscription</Text>
           <Feather name="chevron-right" size={18} color={colors.muted} />
         </Pressable>
+        <Pressable testID="settings-contact" onPress={() => router.push("/contact")} style={styles.linkRow}>
+          <Feather name="mail" size={18} color={colors.onSurface} />
+          <Text style={styles.linkText}>Contact Us</Text>
+          <Feather name="chevron-right" size={18} color={colors.muted} />
+        </Pressable>
         <Pressable testID="settings-logout" onPress={logout} style={[styles.linkRow, { borderBottomWidth: 0 }]}>
           <Feather name="log-out" size={18} color={colors.error} />
           <Text style={[styles.linkText, { color: colors.error }]}>Log Out</Text>
