@@ -3,6 +3,8 @@ import { Platform } from "react-native";
 import {
   GoogleSignin,
   isSuccessResponse,
+  isErrorWithCode,
+  statusCodes,
 } from "@react-native-google-signin/google-signin";
 import { api, setToken, clearToken, getToken } from "@/src/lib/api";
 
@@ -102,17 +104,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (Platform.OS === "web") {
       throw { detail: "Google sign-in is available in the mobile app build." };
     }
-    await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-    const response = await GoogleSignin.signIn();
-    if (!isSuccessResponse(response)) {
-      return false; // user cancelled
+    if (!GOOGLE_WEB_CLIENT_ID) {
+      throw { detail: "Google Web Client ID is not configured." };
     }
-    const idToken = response.data?.idToken;
-    if (!idToken) {
-      throw { detail: "No Google ID token returned." };
+    try {
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      const response = await GoogleSignin.signIn();
+      if (!isSuccessResponse(response)) {
+        return false; // user cancelled
+      }
+      const idToken = response.data?.idToken;
+      if (!idToken) {
+        throw { detail: "No Google ID token returned. Check that the Web Client ID is a Web OAuth client." };
+      }
+      await handleIdToken(idToken);
+      return true;
+    } catch (e: any) {
+      if (isErrorWithCode(e)) {
+        if (e.code === statusCodes.SIGN_IN_CANCELLED) return false;
+        if (e.code === statusCodes.IN_PROGRESS) return false;
+        if (e.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+          throw { detail: "Google Play Services not available or outdated on this device." };
+        }
+        if (String(e.code) === "DEVELOPER_ERROR" || String(e.code) === "10") {
+          throw {
+            detail:
+              "Google sign-in config error (DEVELOPER_ERROR). The app's SHA-1 fingerprint likely isn't registered on the Android OAuth client in Google Cloud.",
+          };
+        }
+        throw { detail: `Google sign-in failed (code ${e.code}): ${e.message || ""}` };
+      }
+      if (e?.detail) throw e;
+      throw { detail: `Google sign-in failed: ${e?.message || "unknown error"}` };
     }
-    await handleIdToken(idToken);
-    return true;
   };
 
   const logout = async () => {
