@@ -77,7 +77,7 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
     <View style={{ gap: spacing.md }} testID="google-play-subscribe">
       {error ? <Text style={styles.error} testID="billing-error">{error}</Text> : null}
       <Button testID="subscribe-monthly" title={busy ? "Processing…" : "Monthly · $7.99/mo"} onPress={() => buy("monthly")} loading={busy} />
-      <Button testID="subscribe-annual" variant="outline" title="Annual · $70.99/yr" onPress={() => buy("annual")} disabled={busy} />
+      <Button testID="subscribe-annual" title={busy ? "Processing…" : "Annual · $70.99/yr"} onPress={() => buy("annual")} loading={busy} />
       <Text style={styles.fine}>7-day free trial · Cancel anytime in Google Play</Text>
     </View>
   );
