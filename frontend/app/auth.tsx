@@ -57,8 +57,8 @@ export default function Auth() {
     setError("");
     setGoogleLoading(true);
     try {
-      await googleLogin();
-      router.replace("/");
+      const ok = await googleLogin();
+      if (ok) router.replace("/");
     } catch (e: any) {
       setError(e?.detail || "Google sign-in failed.");
     } finally {

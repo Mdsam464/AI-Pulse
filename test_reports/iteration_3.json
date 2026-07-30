@@ -1,0 +1,42 @@
+{
+  "summary": "Backend-only validation of the Google OAuth migration from Emergent session_id flow to STANDARD Google ID-token verification (google-auth against GOOGLE_WEB_CLIENT_ID). Created /app/backend/tests/test_google_auth.py with 15 targeted tests — all passed. Full regression on /app/backend/tests/test_api.py (25 tests) still passes. Total 40/40 green. Verified: (1) POST /api/auth/google with fake id_token -> 401 'Invalid Google token'; (2) empty id_token -> 401; (3) missing id_token field -> 422; (4) legacy {session_id: ...} body -> 422 (endpoint no longer accepts session_id); (5) structurally-plausible fake JWT -> 401; (6) static source check confirms google_auth() references id_token / verify_oauth2_token and no longer references session_id or EMERGENT_SESSION_API. Regressions verified: register, login (admin@aidaily.com / Admin123!), wrong password -> 401, /auth/me with Bearer token, GET /api/articles, GET /api/articles/featured, GET /api/digest/today (401 without auth, 200 with auth), GET /api/subscription and POST /api/subscription/start-trial with a fresh registered user.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_google_auth.py",
+    "/app/test_reports/pytest/google_auth_results.xml",
+    "/app/test_reports/pytest/full_regression_results.xml"
+  ],
+  "action_items": [
+    "Optional cleanup: EMERGENT_SESSION_API is still present in /app/backend/.env but no longer used by server.py. Safe to remove to avoid confusion.",
+    "Optional: server.py still uses @app.on_event('startup'/'shutdown') which FastAPI has deprecated in favor of lifespan handlers. Not blocking, but worth migrating."
+  ],
+  "critical_code_review_comments": [
+    "google_auth() correctly runs the blocking google-auth verify_oauth2_token via asyncio.to_thread — good, keeps event loop unblocked.",
+    "google_auth() explicitly validates claims['iss'] in ('accounts.google.com', 'https://accounts.google.com') — matches Google's recommended check.",
+    "If GOOGLE_WEB_CLIENT_ID is unset, the endpoint returns 503 'Google login is not configured'. Currently .env has it set to the Web client 497530227440-…apps.googleusercontent.com, so 503 was not triggered in tests.",
+    "GoogleBody Pydantic model has id_token as required (no default) — this correctly rejects legacy {session_id: ...} payloads with 422.",
+    "Existing user account linking: if a user already exists with the same email but no google_sub, the endpoint sets google_sub on next Google login — good account-merge behavior.",
+    "server.py is 935 lines — beyond the 700-line guideline; consider splitting auth/articles/admin/subscription into separate routers. Non-blocking."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_google_auth.py (new — 15 tests: 5 for the new Google ID-token endpoint failure paths, 1 static-source check confirming the legacy session_id flow is removed, 9 regressions covering register/login/me/articles/digest/subscription)"
+  ],
+  "success_rate": {
+    "backend": "100% (15/15 new Google-auth tests + 25/25 existing regression tests = 40/40 passing)",
+    "frontend": "not tested (backend-only per review_request)"
+  },
+  "seed_data_creation": "None new; a handful of TEST_reg_*, TEST_sub_* users were created during regression runs (already prefixed TEST_ per convention).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Google OAuth backend migration is verified for all failure paths. The real end-to-end success path (valid Google ID token -> JWT + user) cannot be tested here — requires either (a) real Google credentials via a mobile client, or (b) mocking google.oauth2.id_token.verify_oauth2_token in a unit test. GOOGLE_WEB_CLIENT_ID in backend/.env is populated with the Web Client ID. Frontend uses expo-auth-session useIdTokenAuthRequest and POSTs {id_token} to /api/auth/google. Test creds unchanged: admin@aidaily.com/Admin123!, review@aipulse.app/Review2026!.",
+  "rca_of_issue": "N/A — migration correctly implemented, no bugs found."
+}

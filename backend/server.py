@@ -29,7 +29,7 @@ db = client[os.environ['DB_NAME']]
 
 JWT_SECRET = os.environ['JWT_SECRET']
 EMERGENT_LLM_KEY = os.environ['EMERGENT_LLM_KEY']
-EMERGENT_SESSION_API = os.environ['EMERGENT_SESSION_API']
+GOOGLE_WEB_CLIENT_ID = os.environ.get('GOOGLE_WEB_CLIENT_ID', '')
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("aidaily")
@@ -144,7 +144,7 @@ class LoginBody(BaseModel):
 
 
 class GoogleBody(BaseModel):
-    session_id: str
+    id_token: str
 
 
 class OnboardingBody(BaseModel):
@@ -205,23 +205,40 @@ async def login(body: LoginBody):
 
 @api_router.post("/auth/google")
 async def google_auth(body: GoogleBody):
-    async with httpx.AsyncClient(timeout=20) as http:
-        resp = await http.get(EMERGENT_SESSION_API, headers={"X-Session-ID": body.session_id})
-    if resp.status_code != 200:
-        raise HTTPException(status_code=401, detail="Invalid Google session")
-    data = resp.json()
-    email = (data.get("email") or "").lower()
-    if not email:
+    if not GOOGLE_WEB_CLIENT_ID:
+        raise HTTPException(status_code=503, detail="Google login is not configured on the server yet.")
+    try:
+        from google.oauth2 import id_token as google_id_token
+        from google.auth.transport import requests as google_requests
+        claims = await asyncio.to_thread(
+            google_id_token.verify_oauth2_token,
+            body.id_token,
+            google_requests.Request(),
+            GOOGLE_WEB_CLIENT_ID,
+        )
+        if claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
+            raise ValueError("Invalid token issuer")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Google token verification failed: {e}")
+        raise HTTPException(status_code=401, detail="Invalid Google token")
+
+    email = (claims.get("email") or "").lower()
+    google_sub = claims.get("sub")
+    if not email or not google_sub:
         raise HTTPException(status_code=401, detail="No email from Google")
+
     user = await db.users.find_one({"email": email}, {"_id": 0})
     if not user:
         uid = new_id("user")
         user = {
             "user_id": uid,
             "email": email,
-            "name": data.get("name") or email.split("@")[0],
+            "name": claims.get("name") or email.split("@")[0],
             "password": None,
-            "picture": data.get("picture"),
+            "picture": claims.get("picture"),
+            "google_sub": google_sub,
             "is_admin": False,
             "onboarding_completed": False,
             "onboarding": None,
@@ -230,6 +247,8 @@ async def google_auth(body: GoogleBody):
             "created_at": now_utc().isoformat(),
         }
         await db.users.insert_one(user)
+    elif not user.get("google_sub"):
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"google_sub": google_sub}})
     return {"token": make_token(user["user_id"]), "user": public_user(user)}
 
 
