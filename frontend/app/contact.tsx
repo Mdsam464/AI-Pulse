@@ -6,10 +6,10 @@ import { Feather } from "@expo/vector-icons";
 import Button from "@/src/components/Button";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
-const SUPPORT_EMAIL = "touchstonelabs1@gmail.com";
+const SUPPORT_EMAIL = "contactus@touchstonelabs.ai";
 const WEBSITE_DISPLAY = "touchstonelabs.ai/aipulse-news";
 const WEBSITE_URL = "https://touchstonelabs.ai/aipulse-news";
-const MAILING_ADDRESS = "Pt Nagla Bypass, Moradabad-244001, Uttar Pradesh, India";
+const MAILING_ADDRESS = "400A 4th floor, 12 Ajit Singh House, Yusuf Sarai Complex, New Delhi 110016";
 
 export default function Contact() {
   const insets = useSafeAreaInsets();
