@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Switch, Pressable } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Switch, Pressable, Platform } from "react-native";
 import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
@@ -61,7 +61,7 @@ export default function Settings() {
         ) : null}
       </View>
 
-      {!user?.is_premium ? (
+      {!user?.is_premium && Platform.OS === "android" ? (
         <Pressable testID="settings-upgrade" onPress={() => router.push("/paywall")} style={styles.upsell}>
           <Feather name="star" size={20} color={colors.onBrandPrimary} />
           <View style={{ flex: 1 }}>

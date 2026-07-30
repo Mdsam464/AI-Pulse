@@ -33,7 +33,9 @@
           "backgroundColor": "#000000",
           "resizeMode": "contain"
         }
-      ]
+      ],
+      "expo-iap",
+      "expo-build-properties"
     ],
     "experiments": {
       "typedRoutes": true

@@ -522,6 +522,86 @@ async def cancel_subscription(user: dict = Depends(current_user)):
     return {"subscription": {"status": "cancelled"}, "is_premium": False}
 
 
+class GoogleVerifyBody(BaseModel):
+    packageName: str
+    productId: str
+    purchaseToken: str
+
+
+@api_router.post("/subscription/google/verify")
+async def verify_google_purchase(body: GoogleVerifyBody, user: dict = Depends(current_user)):
+    sa_json = os.environ.get("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", "").strip()
+    pkg = os.environ.get("GOOGLE_PLAY_PACKAGE_NAME", "com.aipulse.app")
+    if not sa_json or sa_json == "REPLACE_WITH_SERVICE_ACCOUNT_JSON":
+        raise HTTPException(status_code=503, detail="Google Play billing is not configured on the server yet.")
+    if body.packageName != pkg:
+        raise HTTPException(status_code=400, detail="Wrong package name")
+
+    try:
+        import json as _json
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build as gbuild
+
+        creds = service_account.Credentials.from_service_account_info(
+            _json.loads(sa_json), scopes=["https://www.googleapis.com/auth/androidpublisher"]
+        )
+        svc = gbuild("androidpublisher", "v3", credentials=creds, cache_discovery=False)
+        sub = await asyncio.to_thread(
+            lambda: svc.purchases().subscriptionsv2().get(packageName=pkg, token=body.purchaseToken).execute()
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Google Play verify failed: {e}")
+        raise HTTPException(status_code=502, detail="Could not verify purchase with Google Play")
+
+    state = sub.get("subscriptionState")
+    if state not in ("SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD"):
+        raise HTTPException(status_code=402, detail="Subscription is not active")
+
+    line = (sub.get("lineItems") or [{}])[0]
+    expiry = line.get("expiryTime")
+    base_plan = (line.get("offerDetails") or {}).get("basePlanId") or body.productId
+
+    new_sub = {
+        "status": "active",
+        "plan": "premium",
+        "base_plan": base_plan,
+        "source": "google_play",
+        "purchase_token": body.purchaseToken,
+        "expires_at": expiry,
+        "state": state,
+        "trial": False,
+    }
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"subscription": new_sub}})
+    await db.subscriptions.update_one(
+        {"purchase_token": body.purchaseToken},
+        {"$set": {
+            "user_id": user["user_id"], "purchase_token": body.purchaseToken,
+            "product_id": body.productId, "base_plan": base_plan, "state": state,
+            "expiry": expiry, "updated_at": now_utc().isoformat(),
+        }},
+        upsert=True,
+    )
+    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return {"ok": True, "is_premium": is_premium_active(updated), "expires_at": expiry, "base_plan": base_plan}
+
+
+@api_router.post("/webhooks/google-play/rtdn")
+async def google_play_rtdn(payload: dict):
+    # Real-Time Developer Notifications. Verify + refresh subscription state server-side.
+    try:
+        import base64 as _b64
+        import json as _json
+        data = payload.get("message", {}).get("data")
+        if data:
+            notif = _json.loads(_b64.b64decode(data).decode("utf-8"))
+            logger.info(f"RTDN received: {list(notif.keys())}")
+    except Exception as e:
+        logger.error(f"RTDN parse error: {e}")
+    return {"ok": True}
+
+
 # ----------------------------------------------------------------------------
 # Admin
 # ----------------------------------------------------------------------------

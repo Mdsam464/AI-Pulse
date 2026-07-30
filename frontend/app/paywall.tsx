@@ -1,14 +1,11 @@
-import React, { useState } from "react";
-import { View, Text, StyleSheet, Pressable, ImageBackground } from "react-native";
+import React from "react";
+import { View, Text, StyleSheet, Pressable, ImageBackground, Platform } from "react-native";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
-import { Platform } from "react-native";
-import Button from "@/src/components/Button";
-import { api } from "@/src/lib/api";
-import { useAuth } from "@/src/context/AuthContext";
+import GooglePlaySubscribe from "@/src/components/GooglePlaySubscribe";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 const BG =
@@ -19,23 +16,6 @@ const PERKS = ["Unlimited AI summaries", "Early & trending alerts", "Advanced pe
 export default function Paywall() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { refresh } = useAuth();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  const startTrial = async () => {
-    setError("");
-    setLoading(true);
-    try {
-      await api("/subscription/start-trial", { method: "POST" });
-      await refresh();
-      router.back();
-    } catch (e: any) {
-      setError(e?.detail || "Could not start trial.");
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <View style={styles.container} testID="paywall-screen">
@@ -52,7 +32,7 @@ export default function Paywall() {
         <View style={{ flex: 1 }} />
         <View style={styles.badge}><Feather name="star" size={24} color={colors.onBrandPrimary} /></View>
         <Text style={styles.headline}>Experience the{"\n"}full insight.</Text>
-        <Text style={styles.sub}>Try AI Daily Premium free for 7 days.</Text>
+        <Text style={styles.sub}>Try AI Pulse Premium free for 7 days.</Text>
 
         <View style={styles.perks}>
           {PERKS.map((p) => (
@@ -63,13 +43,13 @@ export default function Paywall() {
           ))}
         </View>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-
-        <Button testID="paywall-start-trial" title="Start 7-Day Free Trial" onPress={startTrial} loading={loading} style={{ marginTop: spacing.lg }} />
-        <Text style={styles.fine}>$7.99/month after trial · Cancel anytime</Text>
-        <Pressable testID="paywall-restore" onPress={() => setError("No previous purchases found.")}>
-          <Text style={styles.restore}>Restore Purchases</Text>
-        </Pressable>
+        <View style={{ marginTop: spacing.xl }}>
+          {Platform.OS === "android" ? (
+            <GooglePlaySubscribe onSuccess={() => router.back()} />
+          ) : (
+            <Text style={styles.fine}>Premium subscriptions are available in the Android app.</Text>
+          )}
+        </View>
       </View>
     </View>
   );
@@ -85,7 +65,5 @@ const styles = StyleSheet.create({
   perks: { marginTop: spacing.xl, gap: spacing.md },
   perkRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   perkText: { fontSize: fontSize.lg, color: colors.onSurfaceInverse, fontFamily: fonts.text },
-  error: { color: colors.brandSecondary, fontSize: fontSize.base, marginTop: spacing.md, fontFamily: fonts.text },
-  fine: { fontSize: fontSize.sm, color: "rgba(253,253,251,0.6)", textAlign: "center", marginTop: spacing.md, fontFamily: fonts.text },
-  restore: { fontSize: fontSize.base, color: "rgba(253,253,251,0.85)", textAlign: "center", marginTop: spacing.md, textDecorationLine: "underline", fontFamily: fonts.text },
+  fine: { fontSize: fontSize.base, color: "rgba(253,253,251,0.7)", textAlign: "center", fontFamily: fonts.text },
 });

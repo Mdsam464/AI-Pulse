@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
@@ -61,10 +61,10 @@ export default function Premium() {
         ))}
       </View>
 
-      {!isPremium ? (
+      {!isPremium && Platform.OS === "android" ? (
         <View style={styles.ctaWrap}>
           <Button testID="premium-start-trial" title="Start 7-Day Free Trial" onPress={() => router.push("/paywall")} />
-          <Text style={styles.fine}>$7.99/month after trial · Cancel anytime</Text>
+          <Text style={styles.fine}>Then $7.99/month or $70.99/year · Cancel anytime</Text>
         </View>
       ) : null}
     </ScrollView>
