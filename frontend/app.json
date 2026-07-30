@@ -36,7 +36,8 @@
         }
       ],
       "expo-iap",
-      "expo-build-properties"
+      "expo-build-properties",
+      "@react-native-google-signin/google-signin"
     ],
     "experiments": {
       "typedRoutes": true

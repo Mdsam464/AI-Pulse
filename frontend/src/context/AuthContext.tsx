@@ -1,10 +1,12 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import * as WebBrowser from "expo-web-browser";
-import * as Google from "expo-auth-session/providers/google";
+import { Platform } from "react-native";
+import {
+  GoogleSignin,
+  isSuccessResponse,
+} from "@react-native-google-signin/google-signin";
 import { api, setToken, clearToken, getToken } from "@/src/lib/api";
 
 const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
-const GOOGLE_ANDROID_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
 
 export type User = {
   id: string;
@@ -33,17 +35,15 @@ type AuthCtx = {
 const Context = createContext<AuthCtx>({} as AuthCtx);
 export const useAuth = () => useContext(Context);
 
-WebBrowser.maybeCompleteAuthSession();
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const [, , promptGoogleAsync] = Google.useIdTokenAuthRequest({
-    webClientId: GOOGLE_WEB_CLIENT_ID,
-    androidClientId: GOOGLE_ANDROID_CLIENT_ID,
-    scopes: ["openid", "email", "profile"],
-  });
+  useEffect(() => {
+    if (Platform.OS !== "web") {
+      GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID });
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -99,21 +99,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const googleLogin = async (): Promise<boolean> => {
-    const result = await promptGoogleAsync();
-    if (result?.type === "success") {
-      const idToken =
-        (result.params && result.params.id_token) ||
-        (result.authentication && (result.authentication as any).idToken);
-      if (!idToken) {
-        throw { detail: "No Google ID token returned." };
-      }
-      await handleIdToken(idToken);
-      return true;
-    } else if (result?.type === "cancel" || result?.type === "dismiss") {
-      return false;
-    } else {
-      throw { detail: "Google sign-in failed." };
+    if (Platform.OS === "web") {
+      throw { detail: "Google sign-in is available in the mobile app build." };
     }
+    await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+    const response = await GoogleSignin.signIn();
+    if (!isSuccessResponse(response)) {
+      return false; // user cancelled
+    }
+    const idToken = response.data?.idToken;
+    if (!idToken) {
+      throw { detail: "No Google ID token returned." };
+    }
+    await handleIdToken(idToken);
+    return true;
   };
 
   const logout = async () => {
@@ -121,6 +120,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await api("/auth/logout", { method: "POST" });
     } catch {
       /* ignore */
+    }
+    if (Platform.OS !== "web") {
+      try {
+        await GoogleSignin.signOut();
+      } catch {
+        /* ignore */
+      }
     }
     await clearToken();
     setUser(null);
