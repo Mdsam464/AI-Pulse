@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { api } from "@/src/lib/api";
+import { recordPositiveMoment } from "@/src/utils/reviewPrompt";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 export default function ArticleDetail() {
@@ -26,6 +27,7 @@ export default function ArticleDetail() {
         setArticle(res.article);
         setBookmarked(res.article.bookmarked);
         setAiSummary(res.article.ai_summary || null);
+        recordPositiveMoment(); // reading an article is a positive moment
       } finally {
         setLoading(false);
       }
@@ -56,6 +58,7 @@ export default function ArticleDetail() {
     try {
       const res = await api<{ ai_summary: string }>(`/articles/${id}/summarize`, { method: "POST" });
       setAiSummary(res.ai_summary);
+      recordPositiveMoment(); // getting an AI summary is a strong positive moment
     } catch (e: any) {
       if (e?.status === 402) {
         router.push("/paywall");

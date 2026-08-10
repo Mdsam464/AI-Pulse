@@ -6,7 +6,11 @@ import { useRouter, useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
+import * as StoreReview from "expo-store-review";
+import * as Linking from "expo-linking";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
+
+const ANDROID_STORE_URL = "https://play.google.com/store/apps/details?id=com.aipulse.app";
 
 export default function Settings() {
   const insets = useSafeAreaInsets();
@@ -38,6 +42,18 @@ export default function Settings() {
         email_alerts: next.email_alerts,
       },
     });
+  };
+
+  const onRate = async () => {
+    try {
+      if (await StoreReview.hasAction()) {
+        await StoreReview.requestReview();
+        return;
+      }
+    } catch {
+      /* fall through to store link */
+    }
+    Linking.openURL(ANDROID_STORE_URL);
   };
 
   return (
@@ -109,6 +125,11 @@ export default function Settings() {
         <Pressable testID="settings-contact" onPress={() => router.push("/contact")} style={styles.linkRow}>
           <Feather name="mail" size={18} color={colors.onSurface} />
           <Text style={styles.linkText}>Contact Us</Text>
+          <Feather name="chevron-right" size={18} color={colors.muted} />
+        </Pressable>
+        <Pressable testID="settings-rate" onPress={onRate} style={styles.linkRow}>
+          <Feather name="star" size={18} color={colors.onSurface} />
+          <Text style={styles.linkText}>Rate AI Pulse</Text>
           <Feather name="chevron-right" size={18} color={colors.muted} />
         </Pressable>
         <Pressable testID="settings-logout" onPress={logout} style={[styles.linkRow, { borderBottomWidth: 0 }]}>
