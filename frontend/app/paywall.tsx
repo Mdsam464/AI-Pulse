@@ -1,11 +1,11 @@
-import React from "react";
-import { View, Text, StyleSheet, Pressable, ImageBackground, Platform } from "react-native";
-import { BlurView } from "expo-blur";
+import React, { useEffect } from "react";
+import { View, Text, StyleSheet, Pressable, ImageBackground, Platform } from "react-native";import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import GooglePlaySubscribe from "@/src/components/GooglePlaySubscribe";
+import { analytics, Events } from "@/src/utils/analytics";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 const BG =
@@ -16,6 +16,10 @@ const PERKS = ["Unlimited AI summaries", "Early & trending alerts", "Advanced pe
 export default function Paywall() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+
+  useEffect(() => {
+    analytics.track(Events.PAYWALL_VIEWED);
+  }, []);
 
   return (
     <View style={styles.container} testID="paywall-screen">

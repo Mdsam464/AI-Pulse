@@ -6,6 +6,7 @@ import { Feather } from "@expo/vector-icons";
 import Button from "@/src/components/Button";
 import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
+import { analytics, Events } from "@/src/utils/analytics";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 type Step = {
@@ -123,6 +124,7 @@ export default function Onboarding() {
         },
       });
       setUser(res.user);
+      analytics.track(Events.ONBOARDING_COMPLETE, { user_type: answers.user_type });
       router.replace("/(tabs)");
     } finally {
       setSaving(false);

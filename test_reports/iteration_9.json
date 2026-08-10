@@ -1,0 +1,29 @@
+{
+  "summary": "REGRESSION smoke after adding Mixpanel WEB-ONLY analytics (mixpanel-browser autocapture + session replay in src/utils/analytics.web.ts; native src/utils/analytics.ts is a no-op). All targeted flows work with ZERO page errors and ZERO console errors on the mobile web preview (390x844). Verified: (1) App boots at /welcome, Get Started -> /auth. (2) NEW USER SIGN UP (testuser_<epoch>@aipulse.app / Test123!) succeeds and correctly navigates to /onboarding; all 5 onboarding steps (user_type -> content_types -> interests -> alert_mode -> frequency) advance and 'Build my feed' redirects to /(tabs) (home). (3) Reviewer LOGIN (review@aipulse.app / Review2026!) succeeds and lands directly on home (onboarding already complete). (4) Tab navigation via bottom bar hrefs (/, /search, /saved, /premium, /settings) all render their screens with no runtime errors. (5) Article detail (/article/[id]) loads on tap of an article-row-* card; 'Summarize with AI' button (data-testid='generate-summary') successfully triggered AI summary generation and rendered bullet takeaways in the AI Takeaway box. (6) /paywall route renders the paywall-screen with 'Premium subscriptions are available in the Android app.' copy (correct — GooglePlaySubscribe is Android-only). MIXPANEL VERIFICATION: intercepted /track/ POST bodies show all custom events firing correctly on web: 'App Open' (1), 'Login' method:email (1), '$identify' (1), 'Article Viewed' (1), 'AI Summary Generated' (1), plus autocapture events '$mp_web_page_view' (7), '$mp_click' (5), '$mp_input_change' (2), and /record/ session-replay requests observed. All analytics.track calls are wrapped in try/catch and confirmed no-op-safe — no crash on any screen. Only console noise is 1 pre-existing RNW warning 'props.pointerEvents is deprecated. Use style.pointerEvents' (unchanged from iteration_8, unrelated to this analytics change).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "OPTIONAL (pre-existing, not caused by this change): the single RNW console warning 'props.pointerEvents is deprecated. Use style.pointerEvents' is still present — same as noted in iteration_8. Consider a follow-up sweep to migrate to style.pointerEvents.",
+    "Live Mixpanel dashboard validation was NOT requested and not performed — network layer confirmation only (per review request note that /track/ was already observed firing)."
+  ],
+  "critical_code_review_comments": [
+    "src/utils/analytics.web.ts: mixpanel.init is called at module top-level inside try/catch — good, keeps app safe if the CDN/SDK ever fails. Token '5caf45aade00e5376717ad3abc8c9f0b' is hardcoded here rather than sourced from EXPO_PUBLIC_MIXPANEL_TOKEN; consider moving to env for parity with other keys, but not blocking.",
+    "src/utils/analytics.ts (native no-op) exports the same shape as the web variant — Metro's platform resolution correctly picks analytics.web.ts on web. Verified analytics fires only on web builds.",
+    "All 9 event names in Events are consistent between analytics.ts and analytics.web.ts. No drift.",
+    "AuthContext identify/setUser/track ordering (identify -> setUser -> track LOGIN/SIGN_UP) is correct so events are attributed to the right distinct_id.",
+    "article/[id].tsx analytics.track fires AFTER the article/summary API call succeeds — no double-tracking on retries and no crash on network failure."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend-only review)", "frontend": "100% (welcome/auth/signup/onboarding/tabs/article/AI-summary/paywall — 0 page errors, 0 console errors)"},
+  "seed_data_creation": "Created one throwaway test user via signup flow: testuser_<epoch>@aipulse.app / Test123! (persisted in MongoDB; not cleaned up since main agent didn't request it and the account is uniquely timestamped).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Auth screen testIDs (correct set): welcome-get-started, auth-toggle-mode (switches between Sign Up default and Log in), auth-name-input, auth-email-input, auth-password-input, auth-submit. Tab bar uses <a href='/'|'/search'|'/saved'|'/premium'|'/settings'> anchors (no data-testid='tab-*'). Article cards use data-testid='article-row-<id>' on home. Article detail's AI summary button is data-testid='generate-summary'. Paywall is at /paywall with data-testid='paywall-screen'. Mixpanel calls hit api-js.mixpanel.com/track/ (custom + autocapture) and /record/ (session replay) — inspect req.post_data (data=<urlencoded-JSON-array>) to get event names.",
+  "rca_of_issue": "N/A — regression clean. Analytics instrumentation is well-guarded (try/catch in every method + init) and did not break any screen or flow."
+}

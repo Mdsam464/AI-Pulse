@@ -1,0 +1,61 @@
+// Web-only Mixpanel analytics (autocapture + session replay).
+// Loaded automatically by Metro on the web build; native uses analytics.ts (no-op).
+import mixpanel from "mixpanel-browser";
+
+const MIXPANEL_TOKEN = process.env.EXPO_PUBLIC_MIXPANEL_TOKEN || "5caf45aade00e5376717ad3abc8c9f0b";
+
+let ready = false;
+try {
+  mixpanel.init(MIXPANEL_TOKEN, {
+    autocapture: true,
+    record_sessions_percent: 100,
+  });
+  ready = true;
+} catch {
+  ready = false;
+}
+
+type Props = Record<string, any>;
+
+export const analytics = {
+  track(event: string, props?: Props) {
+    try {
+      if (ready) mixpanel.track(event, props);
+    } catch {
+      /* never let analytics break the app */
+    }
+  },
+  identify(id: string) {
+    try {
+      if (ready) mixpanel.identify(id);
+    } catch {
+      /* ignore */
+    }
+  },
+  setUser(props: Props) {
+    try {
+      if (ready) mixpanel.people.set(props);
+    } catch {
+      /* ignore */
+    }
+  },
+  reset() {
+    try {
+      if (ready) mixpanel.reset();
+    } catch {
+      /* ignore */
+    }
+  },
+};
+
+export const Events = {
+  APP_OPEN: "App Open",
+  SIGN_UP: "Sign Up",
+  LOGIN: "Login",
+  ONBOARDING_COMPLETE: "Onboarding Complete",
+  ARTICLE_VIEWED: "Article Viewed",
+  AI_SUMMARY_GENERATED: "AI Summary Generated",
+  PAYWALL_VIEWED: "Paywall Viewed",
+  SUBSCRIBE_TAPPED: "Subscribe Tapped",
+  PURCHASE_SUCCESS: "Purchase Success",
+} as const;

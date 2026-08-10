@@ -4,6 +4,7 @@ import { useIAP } from "expo-iap";
 import Button from "@/src/components/Button";
 import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
+import { analytics, Events } from "@/src/utils/analytics";
 import { colors, spacing, fontSize, fonts } from "@/src/theme";
 
 const PACKAGE_NAME = "com.aipulse.app";
@@ -39,6 +40,7 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
         });
         await finishTransaction({ purchase, isConsumable: false });
         await refresh();
+        analytics.track(Events.PURCHASE_SUCCESS, { product_id: purchase.productId });
         onSuccess?.();
       } catch (e: any) {
         setError(e?.detail || "We couldn't verify your purchase. Please try again.");
@@ -112,6 +114,7 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
   const buy = async (plan: PlanKey) => {
     setError("");
     const { productId, basePlanId } = PLANS[plan];
+    analytics.track(Events.SUBSCRIBE_TAPPED, { plan, product_id: productId });
     const token = offerTokenFor(productId, basePlanId);
     const subscriptionOffers = token ? [{ sku: productId, offerToken: token }] : undefined;
     try {
