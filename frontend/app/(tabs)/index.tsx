@@ -8,6 +8,7 @@ import { Feather } from "@expo/vector-icons";
 import ArticleRow, { Article } from "@/src/components/ArticleRow";
 import CategoryChips from "@/src/components/CategoryChips";
 import DigestCard from "@/src/components/DigestCard";
+import AdBanner from "@/src/components/AdBanner";
 import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
 import { colors, spacing, fontSize, fonts, radius, CATEGORIES } from "@/src/theme";
@@ -51,6 +52,7 @@ export default function Home() {
   const renderHeader = () => (
     <View>
       {category === "all" ? <DigestCard /> : null}
+      {!user?.is_premium ? <AdBanner /> : null}
       {category === "all" && featured ? (
         <Pressable testID="featured-article" onPress={() => router.push(`/article/${featured.id}`)} style={styles.hero}>
           <Image source={{ uri: featured.image_url }} style={StyleSheet.absoluteFill} contentFit="cover" />

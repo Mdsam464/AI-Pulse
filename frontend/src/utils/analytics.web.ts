@@ -60,4 +60,10 @@ export const Events = {
   PURCHASE_SUCCESS: "Purchase Success",
   AD_REWARD_STARTED: "Ad Reward Started",
   AD_REWARD_EARNED: "Ad Reward Earned",
+  AD_CHOICE_SHOWN: "Ad Choice Shown",
+  AD_CHOICE_PREMIUM_TAPPED: "Ad Choice Premium Tapped",
+  AD_REWARD_CAPPED: "Ad Reward Capped",
+  UPSELL_SHOWN: "Upsell Shown",
+  UPSELL_ACCEPTED: "Upsell Accepted",
+  UPSELL_DISMISSED: "Upsell Dismissed",
 } as const;

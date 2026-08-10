@@ -39,6 +39,9 @@ api_router = APIRouter(prefix="/api")
 
 FREE_SUMMARY_LIMIT = 3
 
+# Max number of rewarded-ad summary unlocks a free user can earn per day.
+DAILY_AD_REWARD_CAP = int(os.environ.get("DAILY_AD_REWARD_CAP", "5"))
+
 # How often to refresh news from RSS sources (seconds). Default: every hour.
 INGEST_INTERVAL_SECONDS = int(os.environ.get("INGEST_INTERVAL_SECONDS", "3600"))
 
@@ -456,14 +459,47 @@ async def summarize_article(article_id: str, user: dict = Depends(current_user))
 
 @api_router.post("/summary/reward")
 async def grant_summary_reward(user: dict = Depends(current_user)):
-    """Called after a user finishes a rewarded ad. Grants one extra AI summary."""
+    """Called after a user finishes a rewarded ad. Grants one extra AI summary,
+    subject to a daily cap on the number of ad unlocks."""
     if is_premium_active(user):
         return {"ok": True, "unlimited": True}
-    await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"bonus_summaries": 1}})
+    today = now_utc().date().isoformat()
+    used = user.get("reward_day_count", 0) if user.get("reward_day") == today else 0
+    if used >= DAILY_AD_REWARD_CAP:
+        return {
+            "ok": False,
+            "capped": True,
+            "cap": DAILY_AD_REWARD_CAP,
+            "ads_remaining": 0,
+            "message": "You've used all free ad unlocks for today. Upgrade to Premium for unlimited AI summaries.",
+        }
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {"$inc": {"bonus_summaries": 1}, "$set": {"reward_day": today, "reward_day_count": used + 1}},
+    )
     updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    used = updated.get("summary_count", 0)
+    used_summaries = updated.get("summary_count", 0)
     limit = FREE_SUMMARY_LIMIT + updated.get("bonus_summaries", 0)
-    return {"ok": True, "remaining": max(0, limit - used)}
+    return {
+        "ok": True,
+        "remaining": max(0, limit - used_summaries),
+        "ads_remaining": max(0, DAILY_AD_REWARD_CAP - (used + 1)),
+    }
+
+
+@api_router.get("/summary/reward-status")
+async def reward_status(user: dict = Depends(current_user)):
+    """Tells the client how many ad unlocks remain today (before showing an ad)."""
+    if is_premium_active(user):
+        return {"is_premium": True, "cap": DAILY_AD_REWARD_CAP, "used_today": 0, "ads_remaining": DAILY_AD_REWARD_CAP}
+    today = now_utc().date().isoformat()
+    used = user.get("reward_day_count", 0) if user.get("reward_day") == today else 0
+    return {
+        "is_premium": False,
+        "cap": DAILY_AD_REWARD_CAP,
+        "used_today": used,
+        "ads_remaining": max(0, DAILY_AD_REWARD_CAP - used),
+    }
 
 
 # ----------------------------------------------------------------------------

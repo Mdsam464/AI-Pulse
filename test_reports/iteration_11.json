@@ -1,0 +1,35 @@
+{
+  "summary": "AI Pulse rewarded-ad additions (funnel + DAILY_AD_REWARD_CAP=5 + feed AdBanner) verified end-to-end. BACKEND (10/10 pytest passes in test_reward_flow.py): (1) GET /api/summary/reward-status: 401 without auth; fresh free user returns exactly {is_premium:false, cap:5, used_today:0, ads_remaining:5}; premium reviewer returns is_premium:true with ads_remaining:5. (2) POST /api/summary/reward daily cap: 5 successful calls return ok:true with ads_remaining descending 4,3,2,1,0; 6th and 7th calls return {ok:false, capped:true, cap:5, ads_remaining:0} and do NOT increment (verified via reward-status still showing used_today=5). (3) Premium branch returns {ok:true, unlimited:true}. (4) End-to-end: fresh free user summarizes 3 distinct UNCACHED articles (real GPT-5.5), 4th returns 402, POST /summary/reward returns {ok:true, remaining:1, ads_remaining:4}, then the 4th article summarizes 200. (5) Regression OK: reviewer login, GET /api/articles, premium summarize. FRONTEND (mobile web 390x844): fresh free user 'uitest_140d7aa5@aidaily.com' at the 402 state — tapping Summarize with AI opens the ad-choice modal with ALL 3 testIDs (watch-ad, go-premium, ad-choice-dismiss); tapping watch-ad on web closes modal and shows the exact fallback string 'Watch-to-unlock is available in the mobile app.' inline (adsAvailable()=false path, reward-status is NOT called — matches spec); ad-choice-dismiss closes the modal and stays on the article; go-premium navigates to /paywall and paywall-screen is visible. Feed banner: on web AdBanner returns null — verified for BOTH free user (uitest_140d7aa5) and premium reviewer that [data-testid=feed-ad-banner] is NOT present, feed renders cleanly with digest card, featured article, latest list and 5-tab bottom bar. No empty gap, no red screen, no runtime errors. Only console noise is the pre-existing RNW 'props.pointerEvents is deprecated' and 'Image: style.resizeMode is deprecated' warnings (unchanged from iteration_9/10, unrelated to this feature).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_reward_flow.py",
+    "/app/test_reports/pytest/reward_flow_results.xml"
+  ],
+  "action_items": [
+    "NONE required for this feature — all 3 additions (funnel modal testIDs, daily cap 5 with proper capped-response, and web-null AdBanner) work exactly per spec.",
+    "OPTIONAL (pre-existing, unrelated): sweep RNW warnings 'props.pointerEvents is deprecated. Use style.pointerEvents' and 'Image: style.resizeMode is deprecated. Please use props.resizeMode' — noted since iteration_8."
+  ],
+  "critical_code_review_comments": [
+    "backend/server.py /summary/reward correctly reads reward_day==today to zero-out yesterday's counter, and uses $inc bonus_summaries + $set reward_day/reward_day_count atomically — no race for the same user.",
+    "backend/server.py /summary/reward-status matches the reward endpoint's cap logic exactly (both use today = now_utc().date().isoformat() and reward_day check) — no drift.",
+    "frontend/app/article/[id].tsx onWatchAd short-circuits on !adsAvailable() BEFORE calling /summary/reward-status — matches spec ('on web, adsAvailable() is false so reward-status/cap path isn't reached'). Analytics event AD_REWARD_STARTED is fired AFTER the reward-status check on native, correctly gating the funnel.",
+    "frontend/app/article/[id].tsx AD_REWARD_CAPPED is emitted both when reward-status returns 0 and when POST /summary/reward returns capped:true — double coverage, good.",
+    "frontend/src/components/AdBanner.tsx uses `require('react-native-google-mobile-ads')` inside try/catch and returns null on web OR when the native module is absent — safe under Expo Go + web preview. AdBanner.web.tsx returns null (Metro picks .web.tsx first). Verified NO empty container renders on web (feed layout is contiguous, no gap under featured card).",
+    "frontend/app/(tabs)/index.tsx conditionally renders `!user?.is_premium ? <AdBanner /> : null` — hidden for premium, shown for free. Since both branches yield null on web the layout looks identical for both users on web preview (correct)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_reward_flow.py (UPDATED — added TestRewardStatus class with 3 cases, TestRewardEndpoint.test_daily_cap_enforced_for_free_user (7 sequential calls), and fixed BASE_URL to require EXPO_PUBLIC_BACKEND_URL from env; kept end-to-end 3→402→reward→200 test; 10 pytest cases total, all pass in ~18s)"
+  ],
+  "success_rate": {"backend": "100% (10/10 in test_reward_flow.py)", "frontend": "100% (feed w/o banner OK for free+premium; modal renders w/ all 3 testIDs; watch-ad web fallback OK; dismiss closes; go-premium routes to /paywall; no red screen or new console errors)"},
+  "seed_data_creation": "Created throwaway free user uitest_140d7aa5@aidaily.com (Test123!) via /api/auth/register, completed onboarding, burned 3 free summaries on 3 distinct uncached articles. Test fixture in test_reward_flow.py also creates testreward_<uuid>@aidaily.com per module run. Not cleaned up (no PII, uniquely suffixed).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "To reproduce the 402/modal state on web: (1) register a fresh user + onboarding, (2) GET /api/articles?limit=50 and filter has_ai_summary==false (currently 30+ uncached), (3) POST /articles/{id}/summarize for 3 distinct uncached articles (5-10s each via real GPT-5.5), (4) login on /auth (default mode is Sign Up — tap auth-toggle-mode to switch to Log In), (5) open /article/{4th uncached id} and tap generate-summary. Modal testIDs: watch-ad, go-premium, ad-choice-dismiss. Web fallback string: 'Watch-to-unlock is available in the mobile app.' Native rewarded-ad + banner cannot be tested on web preview (react-native-google-mobile-ads is native-only, adsAvailable() returns false on web, AdBanner.web returns null). DAILY_AD_REWARD_CAP=5 is env-driven via backend/.env; changing it must be validated against test_daily_cap_enforced_for_free_user (currently hard-codes 5).",
+  "rca_of_issue": "N/A — new feature additions, all 3 (funnel testIDs, daily cap, web-null banner) verified working per spec. No bugs found."
+}

@@ -9,6 +9,7 @@ import { api } from "@/src/lib/api";
 import { recordPositiveMoment } from "@/src/utils/reviewPrompt";
 import { analytics, Events } from "@/src/utils/analytics";
 import { adsAvailable, showRewardedAd } from "@/src/utils/rewardedAd";
+import SmartUpsellModal from "@/src/components/SmartUpsellModal";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 export default function ArticleDetail() {
@@ -23,6 +24,7 @@ export default function ArticleDetail() {
   const [summaryError, setSummaryError] = useState("");
   const [showAdChoice, setShowAdChoice] = useState(false);
   const [watchingAd, setWatchingAd] = useState(false);
+  const [showUpsell, setShowUpsell] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -68,6 +70,7 @@ export default function ArticleDetail() {
     } catch (e: any) {
       if (e?.status === 402) {
         setShowAdChoice(true);
+        analytics.track(Events.AD_CHOICE_SHOWN, { article_id: id });
       } else {
         setSummaryError(e?.detail || "Could not generate summary.");
       }
@@ -83,13 +86,30 @@ export default function ArticleDetail() {
       setSummaryError("Watch-to-unlock is available in the mobile app.");
       return;
     }
+    // Check the daily cap BEFORE showing an ad so users aren't shown an ad they can't be rewarded for.
+    try {
+      const status = await api<{ ads_remaining: number }>("/summary/reward-status");
+      if ((status?.ads_remaining ?? 0) <= 0) {
+        analytics.track(Events.AD_REWARD_CAPPED, { article_id: id });
+        setShowUpsell(true);
+        return;
+      }
+    } catch {
+      /* if status check fails, still let them try; server enforces the cap */
+    }
     setWatchingAd(true);
     analytics.track(Events.AD_REWARD_STARTED, { article_id: id });
     let earned = false;
     try {
       earned = await showRewardedAd();
       if (earned) {
-        await api("/summary/reward", { method: "POST" });
+        const res = await api<{ ok: boolean; capped?: boolean }>("/summary/reward", { method: "POST" });
+        if (res?.capped) {
+          analytics.track(Events.AD_REWARD_CAPPED, { article_id: id });
+          setWatchingAd(false);
+          setShowUpsell(true);
+          return;
+        }
         analytics.track(Events.AD_REWARD_EARNED, { article_id: id });
       }
     } catch {
@@ -106,6 +126,12 @@ export default function ArticleDetail() {
 
   const onGoPremium = () => {
     setShowAdChoice(false);
+    analytics.track(Events.AD_CHOICE_PREMIUM_TAPPED, { article_id: id });
+    router.push("/paywall");
+  };
+
+  const onUpsellSubscribe = () => {
+    setShowUpsell(false);
     router.push("/paywall");
   };
 
@@ -203,6 +229,12 @@ export default function ArticleDetail() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      <SmartUpsellModal
+        visible={showUpsell}
+        onClose={() => setShowUpsell(false)}
+        onSubscribe={onUpsellSubscribe}
+      />
     </View>
   );
 }
