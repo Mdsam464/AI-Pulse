@@ -1,15 +1,77 @@
-// Analytics is WEB-ONLY (per project choice). This native/default implementation
-// is a safe no-op so imports work everywhere; Metro loads analytics.web.ts on web.
+// Native (Android/iOS) analytics → Firebase Analytics (Google Analytics GA4).
+// Web uses analytics.web.ts (Mixpanel). Firebase is a native module and only
+// reports from a real build (not Expo Go / web preview); calls are guarded so
+// they never crash in environments where the module isn't available.
+import { Platform } from "react-native";
+
 type Props = Record<string, any>;
 
+// Lazily require so the app never crashes where the native module is absent.
+let fbAnalytics: any = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  fbAnalytics = require("@react-native-firebase/analytics").default;
+} catch {
+  fbAnalytics = null;
+}
+
+function instance(): any | null {
+  if (Platform.OS === "web" || !fbAnalytics) return null;
+  try {
+    return fbAnalytics();
+  } catch {
+    return null;
+  }
+}
+
+// GA4 event names must be snake_case, start with a letter, max 40 chars.
+function gaName(event: string): string {
+  return event
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40);
+}
+
+// GA4 param names must be alphanumeric/underscore; values must be primitives.
+function cleanParams(props?: Props): Props | undefined {
+  if (!props) return undefined;
+  const out: Props = {};
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null) continue;
+    const key = k.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 40);
+    out[key] = typeof v === "object" ? JSON.stringify(v) : v;
+  }
+  return out;
+}
+
 export const analytics = {
-  track(_event: string, _props?: Props) {},
-  identify(_id: string) {},
-  setUser(_props: Props) {},
-  reset() {},
+  track(event: string, props?: Props) {
+    try {
+      instance()?.logEvent(gaName(event), cleanParams(props));
+    } catch {
+      /* never let analytics break the app */
+    }
+  },
+  identify(id: string) {
+    try {
+      instance()?.setUserId(id);
+    } catch {
+      /* ignore */
+    }
+  },
+  setUser(_props: Props) {
+    // Intentionally not forwarding email/name to GA to avoid sending PII.
+  },
+  reset() {
+    try {
+      instance()?.resetAnalyticsData();
+    } catch {
+      /* ignore */
+    }
+  },
 };
 
-// Named event constants keep tracking consistent across the app.
 export const Events = {
   APP_OPEN: "App Open",
   SIGN_UP: "Sign Up",

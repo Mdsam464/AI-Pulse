@@ -87,3 +87,4 @@ credentials.json
 *.key
 .credentials
 google_play_sa.json
+google-services.json
