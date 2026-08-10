@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Share, Linking } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Share, Linking, Modal } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,6 +8,7 @@ import { Feather } from "@expo/vector-icons";
 import { api } from "@/src/lib/api";
 import { recordPositiveMoment } from "@/src/utils/reviewPrompt";
 import { analytics, Events } from "@/src/utils/analytics";
+import { adsAvailable, showRewardedAd } from "@/src/utils/rewardedAd";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 export default function ArticleDetail() {
@@ -20,6 +21,8 @@ export default function ArticleDetail() {
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [summarizing, setSummarizing] = useState(false);
   const [summaryError, setSummaryError] = useState("");
+  const [showAdChoice, setShowAdChoice] = useState(false);
+  const [watchingAd, setWatchingAd] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -64,13 +67,46 @@ export default function ArticleDetail() {
       analytics.track(Events.AI_SUMMARY_GENERATED, { article_id: id });
     } catch (e: any) {
       if (e?.status === 402) {
-        router.push("/paywall");
+        setShowAdChoice(true);
       } else {
         setSummaryError(e?.detail || "Could not generate summary.");
       }
     } finally {
       setSummarizing(false);
     }
+  };
+
+  const onWatchAd = async () => {
+    setShowAdChoice(false);
+    setSummaryError("");
+    if (!adsAvailable()) {
+      setSummaryError("Watch-to-unlock is available in the mobile app.");
+      return;
+    }
+    setWatchingAd(true);
+    analytics.track(Events.AD_REWARD_STARTED, { article_id: id });
+    let earned = false;
+    try {
+      earned = await showRewardedAd();
+      if (earned) {
+        await api("/summary/reward", { method: "POST" });
+        analytics.track(Events.AD_REWARD_EARNED, { article_id: id });
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setWatchingAd(false);
+    }
+    if (earned) {
+      generateSummary();
+    } else {
+      setSummaryError("Ad not completed. Try again or go Premium.");
+    }
+  };
+
+  const onGoPremium = () => {
+    setShowAdChoice(false);
+    router.push("/paywall");
   };
 
   if (loading) {
@@ -111,8 +147,8 @@ export default function ArticleDetail() {
               <>
                 <Text style={styles.aiHint}>Generate a concise AI summary of this story.</Text>
                 {summaryError ? <Text style={styles.aiError}>{summaryError}</Text> : null}
-                <Pressable testID="generate-summary" onPress={generateSummary} disabled={summarizing} style={styles.aiBtn}>
-                  {summarizing ? (
+                <Pressable testID="generate-summary" onPress={generateSummary} disabled={summarizing || watchingAd} style={styles.aiBtn}>
+                  {summarizing || watchingAd ? (
                     <ActivityIndicator color={colors.onBrandPrimary} size="small" />
                   ) : (
                     <>
@@ -144,6 +180,29 @@ export default function ArticleDetail() {
           <Text style={styles.actionText}>Share</Text>
         </Pressable>
       </View>
+
+      <Modal visible={showAdChoice} transparent animationType="fade" onRequestClose={() => setShowAdChoice(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setShowAdChoice(false)}>
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <View style={styles.modalIcon}>
+              <Feather name="zap" size={22} color={colors.onBrandPrimary} />
+            </View>
+            <Text style={styles.modalTitle}>Out of free summaries</Text>
+            <Text style={styles.modalBody}>Watch a short ad to unlock one more AI summary, or go Premium for unlimited.</Text>
+            <Pressable testID="watch-ad" onPress={onWatchAd} style={styles.modalPrimary}>
+              <Feather name="play-circle" size={16} color={colors.onBrandPrimary} />
+              <Text style={styles.modalPrimaryText}>Watch Ad · +1 Summary</Text>
+            </Pressable>
+            <Pressable testID="go-premium" onPress={onGoPremium} style={styles.modalSecondary}>
+              <Feather name="star" size={16} color={colors.brand} />
+              <Text style={styles.modalSecondaryText}>Go Premium · Unlimited</Text>
+            </Pressable>
+            <Pressable testID="ad-choice-dismiss" onPress={() => setShowAdChoice(false)} style={styles.modalDismiss}>
+              <Text style={styles.modalDismissText}>Not now</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -174,4 +233,15 @@ const styles = StyleSheet.create({
   actionBar: { position: "absolute", bottom: 0, left: 0, right: 0, flexDirection: "row", backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: spacing.md, paddingHorizontal: spacing.xl, gap: spacing["2xl"] },
   action: { alignItems: "center", gap: 2 },
   actionText: { fontSize: fontSize.sm, color: colors.onSurface, fontFamily: fonts.text },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: "center", padding: spacing.xl },
+  modalCard: { width: "100%", maxWidth: 360, backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.xl, alignItems: "center", gap: spacing.md },
+  modalIcon: { width: 48, height: 48, borderRadius: radius.pill, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center" },
+  modalTitle: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface, fontFamily: fonts.display, textAlign: "center" },
+  modalBody: { fontSize: fontSize.base, color: colors.onSurfaceSecondary, textAlign: "center", fontFamily: fonts.text, marginBottom: spacing.sm },
+  modalPrimary: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, height: 50, borderRadius: radius.pill, backgroundColor: colors.brand, width: "100%" },
+  modalPrimaryText: { color: colors.onBrandPrimary, fontSize: fontSize.base, fontWeight: "700", fontFamily: fonts.text },
+  modalSecondary: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, height: 50, borderRadius: radius.pill, borderWidth: 1.5, borderColor: colors.brand, width: "100%" },
+  modalSecondaryText: { color: colors.brand, fontSize: fontSize.base, fontWeight: "700", fontFamily: fonts.text },
+  modalDismiss: { paddingVertical: spacing.sm },
+  modalDismissText: { color: colors.muted, fontSize: fontSize.base, fontFamily: fonts.text },
 });

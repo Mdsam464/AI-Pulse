@@ -82,4 +82,6 @@ export const Events = {
   PAYWALL_VIEWED: "Paywall Viewed",
   SUBSCRIBE_TAPPED: "Subscribe Tapped",
   PURCHASE_SUCCESS: "Purchase Success",
+  AD_REWARD_STARTED: "Ad Reward Started",
+  AD_REWARD_EARNED: "Ad Reward Earned",
 } as const;

@@ -1,0 +1,35 @@
+{
+  "summary": "Rewarded-ad summary flow verified end-to-end. BACKEND (7/7 pytest passes in test_reward_flow.py): (a) POST /api/summary/reward without auth -> 401. (b) Fresh free user (summary_count=0, bonus=0): 1st reward call returns {ok:true, remaining:4}; 2nd returns remaining:5 — increments bonus_summaries by 1 each call. (c) Premium user (review@aipulse.app) reward call returns {ok:true, unlimited:true}. (d) End-to-end limit: fresh free user summarized 3 distinct UNCACHED articles (real GPT-5.5 calls, all 200), 4th article -> 402 with the new detail message 'Free summary limit reached. Watch an ad for one more, or upgrade to Premium for unlimited AI summaries.'; after POST /summary/reward (remaining=1), the same 4th article successfully summarizes with 200. (e) Regression: reviewer login OK, is_premium=true, premium user summarize returns 200, GET /api/articles works. FRONTEND (mobile web preview, viewport 390x844): fresh free user 'uitest_b82dec3e@aidaily.com' at exactly the 402 state — tapping 'Summarize with AI' (data-testid=generate-summary) DOES NOT navigate to /paywall; instead the ad-choice modal renders on top of /article/[id] with all three testIDs present: watch-ad, go-premium, ad-choice-dismiss. Tapping watch-ad on web closes the modal and displays the exact fallback error 'Watch-to-unlock is available in the mobile app.' inside the AI Takeaway box (rewardedAd.web.ts adsAvailable()=false path). Tapping ad-choice-dismiss ('Not now') closes the modal and stays on the article. Tapping go-premium navigates to /paywall (paywall-screen visible). Regression: welcome->auth->login flow and article-detail with cached AI summary rendering still work; only console noise is the pre-existing RNW 'props.pointerEvents is deprecated' warning (unchanged from iteration_9, unrelated). GOTCHA WORTH NOTING (not a bug per spec, but flagged below): article ai_summary is cached article-wide, so a cached article returns 200 without incrementing summary_count — this means to reproduce the 402 state you must use 3 DISTINCT UNCACHED articles.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_reward_flow.py",
+    "/app/test_reports/pytest/reward_flow_results.xml"
+  ],
+  "action_items": [
+    "NONE required for this feature — backend + web modal choice UI both function exactly per spec. Real ad playback is native-only and cannot be validated on web preview (expected).",
+    "OPTIONAL follow-up (pre-existing, unrelated to this feature): sweep 'props.pointerEvents is deprecated. Use style.pointerEvents' RNW warning across the app — same warning noted in iteration_8 and iteration_9."
+  ],
+  "critical_code_review_comments": [
+    "backend/server.py: /articles/{id}/summarize correctly returns cached ai_summary BEFORE the 402 check, so a repeat request on a cached article never triggers the paywall/modal even if the user is over quota. This is intentional (article-level cache) but worth noting: a free user who happens to hit already-summarized articles can 'consume' 0 of their quota. Product may want to consider per-user metering if this is undesired.",
+    "backend/server.py: /summary/reward uses $inc on bonus_summaries which auto-creates the field, so pre-existing users without the field still work (validated in tests).",
+    "frontend/app/article/[id].tsx: setShowAdChoice(true) is triggered only on e.status===402 — correct discriminator (API helper must be attaching status to thrown error; verified since modal actually opens on the 402 response).",
+    "frontend/src/utils/rewardedAd.web.ts + .ts: platform split is clean; web adsAvailable() returns false and the article screen shows the fallback string exactly ('Watch-to-unlock is available in the mobile app.') — matches the review request contract.",
+    "frontend/app/article/[id].tsx: onWatchAd sets summaryError text but modal state is closed first (setShowAdChoice(false)) — good UX; user sees the fallback message inline instead of a stuck modal.",
+    "frontend/app/article/[id].tsx: the generate-summary button 'disabled={summarizing || watchingAd}' guard prevents double-fires — verified visually (button spins until 402 arrives)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_reward_flow.py (NEW — 7 pytest cases covering reward endpoint auth, counter, premium branch, and end-to-end 3-then-402-then-reward-then-200 flow)"
+  ],
+  "success_rate": {"backend": "100% (7/7 in test_reward_flow.py)", "frontend": "100% (modal renders with all 3 testIDs; watch-ad web fallback OK; dismiss closes; go-premium routes to /paywall; no console/page errors introduced)"},
+  "seed_data_creation": "Created 2 throwaway free users via /api/auth/register during testing (uitest_96aa06a9@aidaily.com and uitest_b82dec3e@aidaily.com) plus the test_reward_flow.py fixture creates one testreward_<uuid>@aidaily.com per test module run. All are non-premium and safely isolated. Not cleaned up because they carry no PII and are uniquely suffixed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "To reproduce the frontend 402/modal state you MUST: (1) register a fresh user, (2) find 4 DISTINCT articles WITHOUT cached ai_summary (use GET /api/articles?limit=50 and filter has_ai_summary==false — currently there are 44+ uncached articles seeded), (3) POST /articles/{id}/summarize for the first 3 to burn quota (each takes 5-10s of LLM time), (4) then log in on the web preview and open /article/{4th uncached id} — the Summarize with AI button will 402 and open the modal. Cached articles bypass metering entirely, which is why my first attempt (iteration_10a) failed and needed to re-select uncached articles. Modal testIDs: watch-ad, go-premium, ad-choice-dismiss. Web fallback string when tapping watch-ad: 'Watch-to-unlock is available in the mobile app.'",
+  "rca_of_issue": "N/A — new feature, no bugs found. Only test-authoring gotcha (documented above) is that article ai_summary is cached article-wide, so summarize calls on already-summarized articles do NOT increment the free-tier counter. Test setup must select uncached articles to advance summary_count."
+}

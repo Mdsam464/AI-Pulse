@@ -430,8 +430,9 @@ async def summarize_article(article_id: str, user: dict = Depends(current_user))
         return {"ai_summary": a["ai_summary"], "cached": True}
 
     premium = is_premium_active(user)
-    if not premium and user.get("summary_count", 0) >= FREE_SUMMARY_LIMIT:
-        raise HTTPException(status_code=402, detail="Free summary limit reached. Upgrade to Premium for unlimited AI summaries.")
+    limit = FREE_SUMMARY_LIMIT + user.get("bonus_summaries", 0)
+    if not premium and user.get("summary_count", 0) >= limit:
+        raise HTTPException(status_code=402, detail="Free summary limit reached. Watch an ad for one more, or upgrade to Premium for unlimited AI summaries.")
 
     source_text = (a.get("content") or a.get("summary") or a.get("title") or "")[:6000]
     try:
@@ -451,6 +452,18 @@ async def summarize_article(article_id: str, user: dict = Depends(current_user))
     if not premium:
         await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"summary_count": 1}})
     return {"ai_summary": ai_summary, "cached": False}
+
+
+@api_router.post("/summary/reward")
+async def grant_summary_reward(user: dict = Depends(current_user)):
+    """Called after a user finishes a rewarded ad. Grants one extra AI summary."""
+    if is_premium_active(user):
+        return {"ok": True, "unlimited": True}
+    await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"bonus_summaries": 1}})
+    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    used = updated.get("summary_count", 0)
+    limit = FREE_SUMMARY_LIMIT + updated.get("bonus_summaries", 0)
+    return {"ok": True, "remaining": max(0, limit - used)}
 
 
 # ----------------------------------------------------------------------------
