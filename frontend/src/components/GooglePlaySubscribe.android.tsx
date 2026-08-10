@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, StyleSheet, ActivityIndicator } from "react-native";
-import { useIAP } from "expo-iap";
+import { View, Text, StyleSheet, ActivityIndicator, Pressable } from "react-native";
+import { useIAP, getAvailablePurchases } from "expo-iap";
 import Button from "@/src/components/Button";
 import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
@@ -23,7 +23,9 @@ type Pricing = Record<string, { price?: string; period?: string }>;
 export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => void }) {
   const { refresh } = useAuth();
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
   const [fallback, setFallback] = useState<Pricing | null>(null);
 
   const { connected, subscriptions, fetchProducts, requestPurchase, finishTransaction } = useIAP({
@@ -113,6 +115,7 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
 
   const buy = async (plan: PlanKey) => {
     setError("");
+    setInfo("");
     const { productId, basePlanId } = PLANS[plan];
     analytics.track(Events.SUBSCRIBE_TAPPED, { plan, product_id: productId });
     const token = offerTokenFor(productId, basePlanId);
@@ -124,6 +127,52 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
       });
     } catch (e: any) {
       setError(e?.message || "Could not start purchase.");
+    }
+  };
+
+  // Re-check Google Play for any existing (already-paid) subscription on this
+  // account and re-activate premium — e.g. after a reinstall or new device.
+  const restore = async () => {
+    setError("");
+    setInfo("");
+    setRestoring(true);
+    try {
+      const purchases: any[] = (await getAvailablePurchases()) || [];
+      const mine = purchases.filter((p: any) => SKUS.includes(p.productId));
+      let restored = false;
+      for (const purchase of mine) {
+        try {
+          await api("/subscription/google/verify", {
+            method: "POST",
+            body: {
+              packageName: PACKAGE_NAME,
+              productId: purchase.productId ?? "",
+              purchaseToken: purchase.purchaseToken,
+            },
+          });
+          try {
+            await finishTransaction({ purchase, isConsumable: false });
+          } catch {
+            /* already acknowledged — ignore */
+          }
+          restored = true;
+          break;
+        } catch {
+          /* not an active/valid subscription — try the next one */
+        }
+      }
+      if (restored) {
+        await refresh();
+        analytics.track(Events.PURCHASE_SUCCESS, { restored: true });
+        setInfo("Your subscription has been restored.");
+        onSuccess?.();
+      } else {
+        setInfo("No active subscription was found for this Google account.");
+      }
+    } catch (e: any) {
+      setError(e?.message || "Couldn't restore purchases. Please try again.");
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -139,9 +188,17 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
   return (
     <View style={{ gap: spacing.md }} testID="google-play-subscribe">
       {error ? <Text style={styles.error} testID="billing-error">{error}</Text> : null}
+      {info ? <Text style={styles.info} testID="billing-info">{info}</Text> : null}
       <Button testID="subscribe-monthly" title={busy ? "Processing…" : priceLabel("monthly")} onPress={() => buy("monthly")} loading={busy} />
       <Button testID="subscribe-annual" title={busy ? "Processing…" : priceLabel("annual")} onPress={() => buy("annual")} loading={busy} />
       <Text style={styles.fine}>7-day free trial · Cancel anytime in Google Play</Text>
+      <Pressable testID="restore-purchases" onPress={restore} disabled={restoring || busy} hitSlop={8} style={styles.restoreBtn}>
+        {restoring ? (
+          <ActivityIndicator color={colors.onBrandPrimary} size="small" />
+        ) : (
+          <Text style={styles.restoreText}>Restore purchases</Text>
+        )}
+      </Pressable>
     </View>
   );
 }
@@ -149,5 +206,14 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
 const styles = StyleSheet.create({
   center: { paddingVertical: spacing.lg, alignItems: "center", gap: spacing.sm },
   error: { color: colors.brandSecondary, fontSize: fontSize.base, textAlign: "center", fontFamily: fonts.text },
+  info: { color: colors.onBrandPrimary, fontSize: fontSize.base, textAlign: "center", fontFamily: fonts.text },
   fine: { fontSize: fontSize.sm, color: "rgba(253,253,251,0.65)", textAlign: "center", fontFamily: fonts.text },
+  restoreBtn: { alignSelf: "center", paddingVertical: spacing.xs, minHeight: 44, justifyContent: "center" },
+  restoreText: {
+    fontSize: fontSize.base,
+    color: colors.onBrandPrimary,
+    textAlign: "center",
+    fontFamily: fonts.text,
+    textDecorationLine: "underline",
+  },
 });
