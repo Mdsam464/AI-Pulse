@@ -6,8 +6,15 @@ import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
 import { colors, spacing, fontSize, fonts } from "@/src/theme";
 
-const PRODUCT_ID = "premium";
 const PACKAGE_NAME = "com.aipulse.app";
+
+// Two separate subscription products, each with its own base plan + 7-day free trial offer.
+const PLANS = {
+  monthly: { productId: "aipulse_monthly", basePlanId: "aipulse-monthly" },
+  annual: { productId: "aipulse_annual", basePlanId: "aipulse-annual" },
+} as const;
+
+const SKUS = [PLANS.monthly.productId, PLANS.annual.productId];
 
 export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => void }) {
   const { refresh } = useAuth();
@@ -22,7 +29,7 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
           method: "POST",
           body: {
             packageName: PACKAGE_NAME,
-            productId: purchase.productId ?? PRODUCT_ID,
+            productId: purchase.productId ?? "",
             purchaseToken: purchase.purchaseToken,
           },
         });
@@ -42,21 +49,30 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
   });
 
   useEffect(() => {
-    if (connected) fetchProducts({ skus: [PRODUCT_ID], type: "subs" });
+    if (connected) fetchProducts({ skus: SKUS, type: "subs" });
   }, [connected, fetchProducts]);
 
-  const premium: any = subscriptions.find((s: any) => s.id === PRODUCT_ID);
-  const offers: any[] = premium?.subscriptionOffers ?? [];
-  const tokenFor = (plan: string) =>
-    offers.find((o: any) => (o.basePlanIdAndroid || o.basePlanId) === plan)?.offerToken;
+  // Pick the offer token for a product's base plan, preferring the offer that
+  // carries the free-trial (it has an offerId) over the plain base-plan offer.
+  const offerTokenFor = (productId: string, basePlanId: string): string | undefined => {
+    const product: any = subscriptions.find((s: any) => s.id === productId);
+    const offers: any[] = product?.subscriptionOffers ?? [];
+    const matching = offers.filter(
+      (o: any) => (o.basePlanIdAndroid || o.basePlanId) === basePlanId
+    );
+    const withTrial = matching.find((o: any) => o.offerIdAndroid || o.offerId);
+    const chosen = withTrial || matching[0] || offers[0];
+    return chosen?.offerToken || chosen?.offerTokenAndroid;
+  };
 
   const buy = async (plan: "monthly" | "annual") => {
     setError("");
-    const token = tokenFor(plan);
-    const subscriptionOffers = token ? [{ sku: PRODUCT_ID, offerToken: token }] : undefined;
+    const { productId, basePlanId } = PLANS[plan];
+    const token = offerTokenFor(productId, basePlanId);
+    const subscriptionOffers = token ? [{ sku: productId, offerToken: token }] : undefined;
     try {
       await requestPurchase({
-        request: { google: { skus: [PRODUCT_ID], ...(subscriptionOffers ? { subscriptionOffers } : {}) } },
+        request: { google: { skus: [productId], ...(subscriptionOffers ? { subscriptionOffers } : {}) } },
         type: "subs",
       });
     } catch (e: any) {
