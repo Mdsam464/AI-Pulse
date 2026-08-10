@@ -1,0 +1,33 @@
+{
+  "summary": "Backend-only verification of the Google Play server-side purchase-verification config gate + guards + regression. 8/8 pytest tests PASS. (1) CONFIG GATE PROVEN: POST /api/subscription/google/verify with valid admin Bearer + packageName=com.aipulse.app + a FAKE purchaseToken no longer returns 503 'not configured' — it now returns 502 'Could not verify purchase with Google Play'. Backend logs show the real Google API call was actually made and Google responded 403 accessNotConfigured (Play Android Developer API not enabled on project 497530227440) which the FastAPI handler catches and turns into 502. This proves load_play_sa_info() correctly loads the service account from /app/backend/google_play_sa.json. NOTE: The public preview URL is fronted by Cloudflare, which substitutes its own HTML body on origin 5xx while preserving the 502 status code — the test cross-checks the origin at http://127.0.0.1:8001 and confirms the FastAPI JSON body is exactly {\"detail\":\"Could not verify purchase with Google Play\"}. (2) 400 guard: wrong packageName='com.wrong.package' returns 400 with 'Wrong package name'. (3) 401 guard: missing Authorization header returns 403 (FastAPI HTTPBearer default for absent header, acceptable), and invalid Bearer token returns 401. (4) Regression: admin@aidaily.com/Admin123! login still returns a JWT; GET /api/articles?limit=5 returns 200 with the {\"articles\":[...]} shape; GET /api/subscription returns 200 with is_premium/subscription keys; backend startup log shows 'Application startup complete.' with no ImportError/SyntaxError/ModuleNotFoundError after load_play_sa_info() was added. No mocked APIs — the real Google Play androidpublisher endpoint was actually invoked with the real service-account credentials.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_google_play_verify.py",
+    "/app/test_reports/pytest/google_play_verify_results.xml"
+  ],
+  "action_items": [
+    "USER ACTION NEEDED (out of code scope): In Google Cloud Console for project 497530227440, enable 'Google Play Android Developer API' AND grant the service account 'View financial data / Manage orders' access in Play Console for package com.aipulse.app. Until then, even real purchase tokens will return 502 with backend log 'accessNotConfigured'. Once enabled, the same fake token will change from 403 accessNotConfigured to 400 invalid token from Google, but the FastAPI wrapper will still surface it as 502 — which is correct.",
+    "OPTIONAL (server.py:566-590): Consider distinguishing Google API errors — e.g. surface 402/404 for 'invalid purchase token' vs 502 for infra failure — so the mobile client can show 'purchase not found, please contact support' vs a retryable 'try again later'. Right now all Google errors collapse into 502 which is fine for MVP."
+  ],
+  "critical_code_review_comments": [
+    "server.py:553-563 load_play_sa_info() correctly prefers the env JSON when set to a non-placeholder value and falls back to the on-disk /app/backend/google_play_sa.json. Placeholder guard 'REPLACE_WITH_SERVICE_ACCOUNT_JSON' is honored — good.",
+    "server.py:575-590 the verify handler wraps the google-api client call in asyncio.to_thread (non-blocking) and correctly re-raises HTTPException while collapsing every other Google client exception to 502 with a generic detail. This hides the real Google reason ('accessNotConfigured' vs 'purchase token invalid') from the client, which is fine for production but makes support debugging harder — consider logging.warning already does that, so OK.",
+    "server.py:592-594 only SUBSCRIPTION_STATE_ACTIVE and SUBSCRIPTION_STATE_IN_GRACE_PERIOD are accepted. SUBSCRIPTION_STATE_ON_HOLD (payment declined but recoverable) and SUBSCRIPTION_STATE_PAUSED are correctly rejected — matches Google's own guidance.",
+    "The Play package name check hard-codes 'com.aipulse.app' default; already overridden via GOOGLE_PLAY_PACKAGE_NAME env — good.",
+    "google_play_sa.json is committed under /app/backend — it is a real, live service-account credential (not a placeholder). This file should be added to .gitignore/.dockerignore and injected as an env-mounted secret in production; leaving it in the repo is a supply-chain risk.",
+    "server.py at 954 lines total is approaching the 700-line split threshold noted in review guidelines. Consider splitting subscription/billing routes into a separate router module."
+  ],
+  "updated_files": ["/app/backend/tests/test_google_play_verify.py"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "N/A (backend-only per request)"},
+  "seed_data_creation": "None — used seeded admin@aidaily.com credentials only.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Google Play verify is now correctly wired to the service account. Real end-to-end success cannot be tested here — it requires (a) the Android Publisher API to be enabled on GCP project 497530227440 and (b) the service account granted Play Console access, and (c) a genuine purchaseToken from an internal-testing purchase. Until then, the observable proof of correct wiring is: 502 (not 503) on any well-formed request, and backend logs showing 'accessNotConfigured' from Google — both verified in this iteration. Test file /app/backend/tests/test_google_play_verify.py is safe to re-run for regression on every billing-related change. If Google reason changes from 'accessNotConfigured' to 'purchase token invalid' in the logs, that means the user has enabled the API and permissions — at that point the fake-token test still passes (still 502) and you can attempt the real-token flow.",
+  "rca_of_issue": "Not a bug — a feature-verification iteration. Before this change, /api/subscription/google/verify short-circuited with 503 because GOOGLE_PLAY_SERVICE_ACCOUNT_JSON was set to the placeholder 'REPLACE_WITH_SERVICE_ACCOUNT_JSON' and no fallback file existed. Fix (verified): new helper load_play_sa_info() reads the env JSON (ignoring the placeholder) OR loads /app/backend/google_play_sa.json from disk. With the JSON key file now present, sa_info is truthy, the 503 branch is skipped, and the code proceeds to build service_account.Credentials and call androidpublisher.purchases.subscriptionsv2.get — which fails on the fake token and is caught → 502. Reproduction/observability: backend log line 'Google Play verify failed: <HttpError 403 ... accessNotConfigured>' at /var/log/supervisor/backend.err.log after each test invocation is the definitive proof."
+}

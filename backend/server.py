@@ -550,22 +550,34 @@ class GoogleVerifyBody(BaseModel):
     purchaseToken: str
 
 
+def load_play_sa_info():
+    """Load the Google Play service-account credentials from env JSON or a key file."""
+    import json as _json
+    raw = os.environ.get("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", "").strip()
+    if raw and raw != "REPLACE_WITH_SERVICE_ACCOUNT_JSON":
+        return _json.loads(raw)
+    path = os.environ.get("GOOGLE_PLAY_SERVICE_ACCOUNT_FILE", str(ROOT_DIR / "google_play_sa.json"))
+    if os.path.exists(path):
+        with open(path) as f:
+            return _json.load(f)
+    return None
+
+
 @api_router.post("/subscription/google/verify")
 async def verify_google_purchase(body: GoogleVerifyBody, user: dict = Depends(current_user)):
-    sa_json = os.environ.get("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", "").strip()
+    sa_info = load_play_sa_info()
     pkg = os.environ.get("GOOGLE_PLAY_PACKAGE_NAME", "com.aipulse.app")
-    if not sa_json or sa_json == "REPLACE_WITH_SERVICE_ACCOUNT_JSON":
+    if not sa_info:
         raise HTTPException(status_code=503, detail="Google Play billing is not configured on the server yet.")
     if body.packageName != pkg:
         raise HTTPException(status_code=400, detail="Wrong package name")
 
     try:
-        import json as _json
         from google.oauth2 import service_account
         from googleapiclient.discovery import build as gbuild
 
         creds = service_account.Credentials.from_service_account_info(
-            _json.loads(sa_json), scopes=["https://www.googleapis.com/auth/androidpublisher"]
+            sa_info, scopes=["https://www.googleapis.com/auth/androidpublisher"]
         )
         svc = gbuild("androidpublisher", "v3", credentials=creds, cache_discovery=False)
         sub = await asyncio.to_thread(
