@@ -1,10 +1,11 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import Button from "@/src/components/Button";
 import { useAuth } from "@/src/context/AuthContext";
+import { api } from "@/src/lib/api";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 const FEATURES = [
@@ -20,8 +21,20 @@ export default function Premium() {
   const router = useRouter();
   const { user, refresh } = useAuth();
   const isPremium = user?.is_premium;
+  const [pricing, setPricing] = useState<any>(null);
 
   useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await api<{ pricing: any }>("/subscription/pricing", { auth: false });
+        setPricing(r.pricing);
+      } catch {
+        /* ignore — defaults shown */
+      }
+    })();
+  }, []);
 
   const trialEnds = user?.subscription?.expires_at ? new Date(user.subscription.expires_at).toLocaleDateString() : null;
 
@@ -64,7 +77,7 @@ export default function Premium() {
       {!isPremium && Platform.OS === "android" ? (
         <View style={styles.ctaWrap}>
           <Button testID="premium-start-trial" title="Start 7-Day Free Trial" onPress={() => router.push("/paywall")} />
-          <Text style={styles.fine}>Then $7.99/month or $70.99/year · Cancel anytime</Text>
+          <Text style={styles.fine}>Then {pricing?.monthly?.price || "$7.99"}/{pricing?.monthly?.period || "mo"} or {pricing?.annual?.price || "$70.99"}/{pricing?.annual?.period || "yr"} · Cancel anytime</Text>
         </View>
       ) : null}
     </ScrollView>

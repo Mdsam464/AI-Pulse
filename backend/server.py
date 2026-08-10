@@ -517,6 +517,18 @@ async def set_notif_prefs(body: NotifPrefBody, user: dict = Depends(current_user
 # Subscription (mock billing — 7-day free trial)
 # ----------------------------------------------------------------------------
 
+# Fallback pricing shown when live Google Play prices aren't available.
+DEFAULT_PRICING = {
+    "monthly": {"product_id": "aipulse_monthly", "base_plan_id": "aipulse-monthly", "price": "$7.99", "period": "mo"},
+    "annual": {"product_id": "aipulse_annual", "base_plan_id": "aipulse-annual", "price": "$70.99", "period": "yr"},
+}
+
+
+@api_router.get("/subscription/pricing")
+async def subscription_pricing():
+    return {"pricing": DEFAULT_PRICING}
+
+
 @api_router.get("/subscription")
 async def get_subscription(user: dict = Depends(current_user)):
     return {"subscription": user.get("subscription"), "is_premium": is_premium_active(user)}

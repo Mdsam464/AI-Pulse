@@ -10,16 +10,20 @@ const PACKAGE_NAME = "com.aipulse.app";
 
 // Two separate subscription products, each with its own base plan + 7-day free trial offer.
 const PLANS = {
-  monthly: { productId: "aipulse_monthly", basePlanId: "aipulse-monthly" },
-  annual: { productId: "aipulse_annual", basePlanId: "aipulse-annual" },
+  monthly: { productId: "aipulse_monthly", basePlanId: "aipulse-monthly", period: "mo" },
+  annual: { productId: "aipulse_annual", basePlanId: "aipulse-annual", period: "yr" },
 } as const;
 
 const SKUS = [PLANS.monthly.productId, PLANS.annual.productId];
+
+type PlanKey = "monthly" | "annual";
+type Pricing = Record<string, { price?: string; period?: string }>;
 
 export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => void }) {
   const { refresh } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [fallback, setFallback] = useState<Pricing | null>(null);
 
   const { connected, subscriptions, fetchProducts, requestPurchase, finishTransaction } = useIAP({
     onPurchaseSuccess: async (purchase: any) => {
@@ -52,20 +56,60 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
     if (connected) fetchProducts({ skus: SKUS, type: "subs" });
   }, [connected, fetchProducts]);
 
-  // Pick the offer token for a product's base plan, preferring the offer that
-  // carries the free-trial (it has an offerId) over the plain base-plan offer.
-  const offerTokenFor = (productId: string, basePlanId: string): string | undefined => {
+  // Backend fallback pricing (used only if live Play Store prices are unavailable).
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await api<{ pricing: Pricing }>("/subscription/pricing", { auth: false });
+        setFallback(res.pricing);
+      } catch {
+        /* ignore — hardcoded defaults will be used */
+      }
+    })();
+  }, []);
+
+  const offerFor = (productId: string, basePlanId: string): any | undefined => {
     const product: any = subscriptions.find((s: any) => s.id === productId);
     const offers: any[] = product?.subscriptionOffers ?? [];
     const matching = offers.filter(
       (o: any) => (o.basePlanIdAndroid || o.basePlanId) === basePlanId
     );
+    // Prefer the offer carrying the free-trial (has an offerId) over the plain base-plan offer.
     const withTrial = matching.find((o: any) => o.offerIdAndroid || o.offerId);
-    const chosen = withTrial || matching[0] || offers[0];
-    return chosen?.offerToken || chosen?.offerTokenAndroid;
+    return withTrial || matching[0] || offers[0];
   };
 
-  const buy = async (plan: "monthly" | "annual") => {
+  const offerTokenFor = (productId: string, basePlanId: string): string | undefined => {
+    const offer = offerFor(productId, basePlanId);
+    return offer?.offerToken || offer?.offerTokenAndroid;
+  };
+
+  // Live localized recurring price from Google Play (the paid phase, skipping the free-trial phase).
+  const livePriceFor = (productId: string, basePlanId: string): string | undefined => {
+    const offer = offerFor(productId, basePlanId);
+    const phases: any[] =
+      offer?.pricingPhases?.pricingPhaseList ||
+      offer?.pricingPhasesAndroid?.pricingPhaseList ||
+      offer?.pricingPhaseList ||
+      [];
+    if (!phases.length) return undefined;
+    const paid =
+      [...phases].reverse().find((p: any) => Number(p.priceAmountMicros || 0) > 0) ||
+      phases[phases.length - 1];
+    return paid?.formattedPrice || paid?.formattedPriceAndroid;
+  };
+
+  // Prefer live Play Store price, then backend fallback, then a hardcoded default.
+  const priceLabel = (plan: PlanKey): string => {
+    const { productId, basePlanId, period } = PLANS[plan];
+    const live = livePriceFor(productId, basePlanId);
+    const fb = fallback?.[plan];
+    const price = live || fb?.price || (plan === "monthly" ? "$7.99" : "$70.99");
+    const per = fb?.period || period;
+    return `${plan === "monthly" ? "Monthly" : "Annual"} · ${price}/${per}`;
+  };
+
+  const buy = async (plan: PlanKey) => {
     setError("");
     const { productId, basePlanId } = PLANS[plan];
     const token = offerTokenFor(productId, basePlanId);
@@ -92,8 +136,8 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
   return (
     <View style={{ gap: spacing.md }} testID="google-play-subscribe">
       {error ? <Text style={styles.error} testID="billing-error">{error}</Text> : null}
-      <Button testID="subscribe-monthly" title={busy ? "Processing…" : "Monthly · $7.99/mo"} onPress={() => buy("monthly")} loading={busy} />
-      <Button testID="subscribe-annual" title={busy ? "Processing…" : "Annual · $70.99/yr"} onPress={() => buy("annual")} loading={busy} />
+      <Button testID="subscribe-monthly" title={busy ? "Processing…" : priceLabel("monthly")} onPress={() => buy("monthly")} loading={busy} />
+      <Button testID="subscribe-annual" title={busy ? "Processing…" : priceLabel("annual")} onPress={() => buy("annual")} loading={busy} />
       <Text style={styles.fine}>7-day free trial · Cancel anytime in Google Play</Text>
     </View>
   );

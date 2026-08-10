@@ -1,0 +1,36 @@
+{
+  "summary": "Verified the new GET /api/subscription/pricing endpoint + regression + frontend smoke after the paywall pricing refactor. Backend: 8/8 pytest PASS in /app/backend/tests/test_subscription_pricing.py. (1) GET /api/subscription/pricing returns 200 with no auth and the exact shape {pricing:{monthly:{product_id:'aipulse_monthly', base_plan_id:'aipulse-monthly', price:'$7.99', period:'mo'}, annual:{product_id:'aipulse_annual', base_plan_id:'aipulse-annual', price:'$70.99', period:'yr'}}}. Verified public accessibility with a fresh no-header requests.Session. (2) Regression: admin@aidaily.com/Admin123! login → 200 with JWT; GET /api/articles?limit=5 → 200 with articles[]; GET /api/subscription (auth) → 200 with is_premium/subscription; POST /api/subscription/google/verify with fake token → 502 (NOT 503) confirmed against internal origin 127.0.0.1:8001 (Cloudflare rewrites the body on 5xx but preserves status). Frontend smoke: app boots at /welcome → Get Started → /auth → login as review@aipulse.app / Review2026! succeeded → landed on / (home) → Premium tab (data-testid='premium-screen') renders showing 'Premium active' card for the reviewer → navigated Home/Search/Settings with 0 page errors and 0 console errors (single benign RNW deprecation warning about props.pointerEvents unrelated to this refactor). CODE INSPECTION of GooglePlaySubscribe.android.tsx confirms livePriceFor(...) reads offer.pricingPhases.pricingPhaseList[*].formattedPrice, skipping the free-trial phase (Number(priceAmountMicros)>0) and preferring the live Play Store price over the /subscription/pricing backend fallback over hardcoded '$7.99'/'$70.99' defaults — correctly implemented per the requirement. FIX APPLIED (blocking runtime bug found): /app/frontend/app/(tabs)/premium.tsx used the api() helper on line 30 but never imported it — this would ReferenceError on every mount of the Premium tab (all platforms, since the useEffect runs regardless of Platform.OS gate). Added: import { api } from '@/src/lib/api'; and restarted Expo. Verified fix by navigating to /premium in the smoke test with 0 runtime errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_subscription_pricing.py",
+    "/app/test_reports/pytest/subscription_pricing_results.xml"
+  ],
+  "action_items": [
+    "Live Google Play price extraction path (livePriceFor -> formattedPrice from pricingPhaseList) cannot be exercised in web preview / Expo Go — requires a signed Android build with expo-iap + Google Play billing. Verified only by code inspection, per the review request's own note.",
+    "OPTIONAL (premium.tsx:79): The fine-print block is gated by `!isPremium && Platform.OS === 'android'` so it will never render on iOS. If iOS StoreKit paywall is planned, extend this branch (or add an iOS-only ApplePaySubscribe component) — otherwise iOS free users will see no CTA on the Premium tab at all.",
+    "OPTIONAL: RNW deprecation warning `props.pointerEvents is deprecated. Use style.pointerEvents` appears in console. Not from this refactor, but worth cleaning up in a follow-up."
+  ],
+  "critical_code_review_comments": [
+    "premium.tsx:30 — was calling api() with no import (import { api } from '@/src/lib/api' was missing). FIXED by testing agent. Would have crashed the Premium tab on every mount.",
+    "GooglePlaySubscribe.android.tsx:88-100 livePriceFor correctly walks pricingPhaseList in reverse and picks the last phase whose priceAmountMicros>0, correctly skipping the free-trial phase (micros=0). Supports both new keys (formattedPrice, pricingPhaseList) and the older Android-suffixed ones (formattedPriceAndroid, pricingPhasesAndroid). Good.",
+    "GooglePlaySubscribe.android.tsx:103-110 priceLabel precedence live > backend fallback > hardcoded default is exactly what the requirement specifies. Note however: `per` uses `fb?.period || period` — this ignores what live IAP might return; safe today because live doesn't expose a period string, but if you later add live billingPeriod (P1M/P1Y) parsing, prefer that over fallback.",
+    "server.py:520-529 DEFAULT_PRICING is defined at module scope as a plain dict; the endpoint just returns it. Consider making it configurable via env or DB if pricing ever needs to change without a redeploy. For MVP this is fine.",
+    "premium.tsx:79 the fine-print `Then $X/mo or $Y/yr` reads pricing?.monthly?.price with hardcoded '$7.99' fallback — matches backend defaults, so the two sources agree even during the pricing fetch's loading state. Good."
+  ],
+  "updated_files": [
+    "/app/frontend/app/(tabs)/premium.tsx",
+    "/app/backend/tests/test_subscription_pricing.py"
+  ],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "100% (login + Premium tab + tab navigation smoke — no crashes)"},
+  "seed_data_creation": "None — used seeded admin@aidaily.com and review@aipulse.app credentials.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "GET /api/subscription/pricing is public + returns the required shape; regression on auth/articles/subscription/google-verify all green. Frontend Premium tab now imports the api helper — verified with a live smoke test that Premium/Home/Search/Settings navigation is error-free. The LIVE Google Play recurring-price extraction in GooglePlaySubscribe.android.tsx is NOT testable in this environment (web preview / Expo Go returns null on non-Android per its .android.tsx suffix + the null component in GooglePlaySubscribe.tsx) — it must be verified by installing a signed Android internal-testing build; code path is correct per inspection.",
+  "rca_of_issue": "Frontend bug found and fixed in-place: premium.tsx line 30 called api('/subscription/pricing') without importing api. Root cause — the refactor added a useEffect that fetches backend pricing but forgot to add `import { api } from '@/src/lib/api'` alongside the other imports at the top of the file. Reproduction: mount the Premium tab as any user (Platform.OS check is on the CTA render only, not the useEffect) → useEffect fires → `api` is undefined at runtime → ReferenceError. Fix: added the missing import; supervisor restarted Expo; smoke test confirmed clean navigation with 0 page/console errors."
+}
