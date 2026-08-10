@@ -268,6 +268,17 @@ async def logout(user: dict = Depends(current_user)):
     return {"ok": True}
 
 
+@api_router.delete("/auth/account")
+async def delete_account(user: dict = Depends(current_user)):
+    """Permanently delete the signed-in user's account and all associated data."""
+    uid = user["user_id"]
+    await db.bookmarks.delete_many({"user_id": uid})
+    await db.notification_preferences.delete_many({"user_id": uid})
+    await db.subscriptions.delete_many({"user_id": uid})
+    await db.users.delete_one({"user_id": uid})
+    return {"ok": True}
+
+
 # ----------------------------------------------------------------------------
 # Onboarding / profile
 # ----------------------------------------------------------------------------

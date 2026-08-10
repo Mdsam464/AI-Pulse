@@ -31,6 +31,7 @@ type AuthCtx = {
   register: (email: string, password: string, name?: string) => Promise<void>;
   googleLogin: () => Promise<boolean>;
   logout: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   refresh: () => Promise<void>;
   setUser: (u: User | null) => void;
 };
@@ -167,8 +168,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     analytics.reset();
   };
 
+  const deleteAccount = async () => {
+    await api("/auth/account", { method: "DELETE" });
+    if (Platform.OS !== "web") {
+      try {
+        await GoogleSignin.signOut();
+      } catch {
+        /* ignore */
+      }
+    }
+    await clearToken();
+    setUser(null);
+    analytics.reset();
+  };
+
   return (
-    <Context.Provider value={{ user, loading, login, register, googleLogin, logout, refresh, setUser }}>
+    <Context.Provider value={{ user, loading, login, register, googleLogin, logout, deleteAccount, refresh, setUser }}>
       {children}
     </Context.Provider>
   );

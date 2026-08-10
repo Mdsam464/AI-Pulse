@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Switch, Pressable, Platform } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Switch, Pressable, Platform, Alert } from "react-native";
 import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
@@ -15,8 +15,9 @@ const ANDROID_STORE_URL = "https://play.google.com/store/apps/details?id=com.aip
 export default function Settings() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { user, logout, refresh } = useAuth();
+  const { user, logout, refresh, deleteAccount } = useAuth();
   const [prefs, setPrefs] = useState<any>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadPrefs = useCallback(async () => {
     const res = await api<{ preferences: any }>("/notifications/preferences");
@@ -54,6 +55,30 @@ export default function Settings() {
       /* fall through to store link */
     }
     Linking.openURL(ANDROID_STORE_URL);
+  };
+
+  const onDeleteAccount = () => {
+    Alert.alert(
+      "Delete account?",
+      "This permanently deletes your account, bookmarks, and preferences. This cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            setDeleting(true);
+            try {
+              await deleteAccount();
+              router.replace("/auth");
+            } catch {
+              setDeleting(false);
+              Alert.alert("Couldn't delete account", "Something went wrong. Please try again.");
+            }
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -135,6 +160,14 @@ export default function Settings() {
         <Pressable testID="settings-logout" onPress={logout} style={[styles.linkRow, { borderBottomWidth: 0 }]}>
           <Feather name="log-out" size={18} color={colors.error} />
           <Text style={[styles.linkText, { color: colors.error }]}>Log Out</Text>
+          <View />
+        </Pressable>
+      </View>
+
+      <View style={styles.card}>
+        <Pressable testID="settings-delete-account" onPress={onDeleteAccount} disabled={deleting} style={[styles.linkRow, { borderBottomWidth: 0 }]}>
+          <Feather name="trash-2" size={18} color={colors.error} />
+          <Text style={[styles.linkText, { color: colors.error }]}>{deleting ? "Deleting…" : "Delete Account"}</Text>
           <View />
         </Pressable>
       </View>

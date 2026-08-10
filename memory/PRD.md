@@ -46,3 +46,7 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - **Android build blocker RESOLVED**: `react-native-google-mobile-ads` downgraded 16.4.0 -> 15.8.3. v16.4.0 pulled Google Play Services Ads 25.4.0 (Kotlin metadata 2.3.0) which the Expo SDK 54 Kotlin 2.1.0 compiler cannot read, failing `:react-native-google-mobile-ads:compileReleaseKotlin`. v15.8.3 uses Ads SDK 24.6.0 (Kotlin metadata 2.1.0) and supports RN 0.81 / new arch. Ad code (rewardedAd.ts, AdBanner.tsx) uses stable APIs unchanged.
 - **Security**: Removed exposed Play service-account key `backend/google_play_sa.json` from source (was being bundled into deployment archive). Backend loads credential env-first via `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`; user must ROTATE the leaked key in Google Cloud and set the new JSON as a deployment secret env var. Local backup at /tmp/google_play_sa.backup.json.
 - Build success must be verified by user re-triggering Publish/Android build (native Gradle compile can't be validated in sandbox).
+
+## Account Deletion (Aug 2026)
+- Backend: `DELETE /api/auth/account` (auth required) permanently deletes the user plus bookmarks, notification_preferences, and subscriptions. Verified via curl: me 200 -> delete 200 -> me 401 -> login 401.
+- Frontend: Settings "Delete Account" row (destructive) with confirm Alert -> AuthContext.deleteAccount() -> clears token/Google session -> redirects to /auth. Satisfies Play/App Store in-app account deletion requirement.
