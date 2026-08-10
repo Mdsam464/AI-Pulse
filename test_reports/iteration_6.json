@@ -1,0 +1,28 @@
+{
+  "summary": "Backend-only regression for the recurring RSS ingestion fix. ALL 11 targeted tests PASS. Verified all 5 scenarios from the review request: (1) Startup ingestion runs unconditionally — supervisor logs show 'Scheduled ingest added 75 new articles' after boot even though DB already contained 82 articles, proving the previous 'count<10' gate is removed; /api/admin/stats reports articles=157+ (well over the 10-article threshold). (2) POST /api/admin/ingest works: returns 200 with {ok:true, ingested:<int>}, correctly 403s for non-admin, 401s without auth. Confirmed idempotency — second immediate call returns ingested=0 (feeds already up-to-date), which the test accepts as valid. (3) GET /api/articles returns strict published_at DESC ordering — parsed all 30 items in the response and asserted dates[i] >= dates[i+1] for every neighbor pair, no violations. (4) GET /api/articles/featured returns a non-null article with id/title/published_at (fallback to newest article when none marked featured is working). (5) Regression: admin & reviewer login still work; /api/digest/today returns 401 without auth and 200 with a real 3-4 sentence AI-generated digest under admin token; digest.article_count>0. Backend logs confirm the periodic_ingest asyncio.create_task loop fires both on boot and on subsequent reload (WatchFiles hot-reload). No mocked APIs — real RSS feeds and real Emergent LLM for the digest were exercised end-to-end.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_ingestion.py",
+    "/app/test_reports/pytest/ingestion_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py:905-920 startup handler: periodic_ingest is created via asyncio.create_task and never cancelled explicitly on shutdown. Motor client is closed in the shutdown handler, so an in-flight ingest could log a benign error during pod termination. Non-blocking, but consider storing the task handle and cancelling it in the shutdown handler for cleanliness.",
+    "server.py:830-842 ingest_all_sources: sources are ingested sequentially with `await` in a for-loop. For 6+ default sources this can take 30-90s per cycle blocking the loop iteration; safe here because it runs in a background task, but asyncio.gather() would parallelize and reduce end-to-end latency.",
+    "server.py:43 INGEST_INTERVAL_SECONDS default 3600s (1h) — matches the 'fresh news every day' requirement. If a source starts failing, ingest_source already logs to admin_logs and marks last_status='error' so ops visibility is fine.",
+    "server.py:405 /api/articles applies interest boost via a client-side Python sort AFTER the DB sort — this can perturb published_at DESC order for authenticated users. Anonymous requests (which the ingestion regression tests use) are unaffected. Not a bug, but worth noting for future ordering assertions."
+  ],
+  "updated_files": ["/app/backend/tests/test_ingestion.py"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "N/A (backend-only per request)"},
+  "seed_data_creation": "None — used existing admin@aidaily.com / review@aipulse.app + a freshly-registered TEST_ user via conftest fixtures.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Ingestion fix verified. periodic_ingest runs every INGEST_INTERVAL_SECONDS (default 3600s) — for future tests, don't wait for the next cycle; POST /api/admin/ingest with the admin token is the deterministic on-demand trigger and returns {ok, ingested}. Article count in DB is ~157 after two full boots. Ingest hitting live RSS feeds is idempotent per-URL (md5(link) primary key), so second/third runs will return ingested=0 — that's the expected behavior, not a failure. Regression suite lives at /app/backend/tests/test_ingestion.py and finishes in ~3s.",
+  "rca_of_issue": "Original bug: server.py startup handler had `if article_count < 10: await ingest_all_sources()` — once DB had >=10 articles ingestion never ran again. Fix (verified): replaced with asyncio.create_task(periodic_ingest()) which loops forever, calling ingest_all_sources() on boot and then sleeping INGEST_INTERVAL_SECONDS between iterations, with no count gate. Confirmed live in /var/log/supervisor/backend.err.log: 'Scheduled ingest added 75 new articles' logged AFTER a boot where DB already had 82 articles."
+}

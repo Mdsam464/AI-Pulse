@@ -39,6 +39,9 @@ api_router = APIRouter(prefix="/api")
 
 FREE_SUMMARY_LIMIT = 3
 
+# How often to refresh news from RSS sources (seconds). Default: every hour.
+INGEST_INTERVAL_SECONDS = int(os.environ.get("INGEST_INTERVAL_SECONDS", "3600"))
+
 # ----------------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------------
@@ -902,15 +905,19 @@ async def seed():
 @app.on_event("startup")
 async def startup():
     await seed()
-    # ingest in background so startup isn't blocked
-    async def bg():
-        try:
-            count = await db.articles.count_documents({})
-            if count < 10:
-                await ingest_all_sources()
-        except Exception as e:
-            logger.error(f"Background ingest failed: {e}")
-    asyncio.create_task(bg())
+
+    # Continuously refresh news so users get fresh articles every day.
+    # Runs an initial ingest on boot, then repeats on INGEST_INTERVAL_SECONDS.
+    async def periodic_ingest():
+        while True:
+            try:
+                added = await ingest_all_sources()
+                logger.info(f"Scheduled ingest added {added} new articles")
+            except Exception as e:
+                logger.error(f"Scheduled ingest failed: {e}")
+            await asyncio.sleep(INGEST_INTERVAL_SECONDS)
+
+    asyncio.create_task(periodic_ingest())
 
 
 @api_router.get("/")
