@@ -55,3 +55,9 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - New rotated key set as backend deployment secret env `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` (compact single-line JSON in backend/.env; NOT in source). Old leaked key deleted by user in Google Cloud.
 - Loader hardened to strip surrounding quotes before json.loads. Verified: verify endpoint returns 502 (real Google call) instead of 503 (unconfigured).
 - Production requires Redeploy/Publish for the env var to propagate.
+
+## Ad Consent / UMP (Aug 2026)
+- Added src/utils/ads.ts (+ads.web.ts): initAds() gathers Google UMP consent via AdsConsent.gatherConsent() BEFORE mobileAds().initialize() and before any ad request. Idempotent.
+- rewardedAd.ts awaits initAds() before loading; AdBanner.tsx waits for initAds() (ready gate) before rendering the banner.
+- Settings shows conditional "Ad Privacy Settings" row (free users, only when privacyOptionsRequirementStatus REQUIRED -> EEA/UK) calling AdsConsent.showPrivacyOptionsForm().
+- REQUIRES user to create+publish a GDPR consent message in AdMob console (Privacy & messaging > European regulations) for the form to actually appear. Native-only; validate on signed build.

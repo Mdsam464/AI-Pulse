@@ -8,6 +8,7 @@ import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
 import * as StoreReview from "expo-store-review";
 import * as Linking from "expo-linking";
+import { showPrivacyOptions, privacyOptionsRequired } from "@/src/utils/ads";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 const ANDROID_STORE_URL = "https://play.google.com/store/apps/details?id=com.aipulse.app";
@@ -18,6 +19,17 @@ export default function Settings() {
   const { user, logout, refresh, deleteAccount } = useAuth();
   const [prefs, setPrefs] = useState<any>(null);
   const [deleting, setDeleting] = useState(false);
+  const [showAdPrivacy, setShowAdPrivacy] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!user?.is_premium) {
+        privacyOptionsRequired().then(setShowAdPrivacy);
+      } else {
+        setShowAdPrivacy(false);
+      }
+    }, [user?.is_premium])
+  );
 
   const loadPrefs = useCallback(async () => {
     const res = await api<{ preferences: any }>("/notifications/preferences");
@@ -157,6 +169,13 @@ export default function Settings() {
           <Text style={styles.linkText}>Rate AI Pulse</Text>
           <Feather name="chevron-right" size={18} color={colors.muted} />
         </Pressable>
+        {showAdPrivacy ? (
+          <Pressable testID="settings-ad-privacy" onPress={showPrivacyOptions} style={styles.linkRow}>
+            <Feather name="sliders" size={18} color={colors.onSurface} />
+            <Text style={styles.linkText}>Ad Privacy Settings</Text>
+            <Feather name="chevron-right" size={18} color={colors.muted} />
+          </Pressable>
+        ) : null}
         <Pressable testID="settings-logout" onPress={logout} style={[styles.linkRow, { borderBottomWidth: 0 }]}>
           <Feather name="log-out" size={18} color={colors.error} />
           <Text style={[styles.linkText, { color: colors.error }]}>Log Out</Text>

@@ -1,31 +1,12 @@
 // Rewarded AdMob ads (native only). Free users can watch a rewarded ad to earn
 // one more AI summary. Requires a real Android/iOS build — not Expo Go / web.
 import { Platform } from "react-native";
+import { initAds, getAdsModule } from "@/src/utils/ads";
 
-// Lazily require so the app never crashes where the native module is absent.
-let mod: any = null;
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  mod = require("react-native-google-mobile-ads");
-} catch {
-  mod = null;
-}
-
-let initialized = false;
 const REWARDED_UNIT = process.env.EXPO_PUBLIC_ADMOB_REWARDED_ID || "";
 
 export function adsAvailable(): boolean {
-  return Platform.OS !== "web" && !!mod;
-}
-
-async function ensureInit() {
-  if (initialized || !mod) return;
-  try {
-    await mod.default().initialize();
-    initialized = true;
-  } catch {
-    /* ignore */
-  }
+  return Platform.OS !== "web" && !!getAdsModule();
 }
 
 /**
@@ -34,8 +15,10 @@ async function ensureInit() {
  */
 export async function showRewardedAd(): Promise<boolean> {
   if (!adsAvailable()) return false;
+  const mod = getAdsModule();
   const { RewardedAd, RewardedAdEventType, AdEventType, TestIds } = mod;
-  await ensureInit();
+  // Gather EU/UMP consent and initialize the SDK before requesting an ad.
+  await initAds();
 
   // Use the real unit id in production if provided; otherwise Google's test ad.
   const unitId = __DEV__ || !REWARDED_UNIT ? TestIds.REWARDED : REWARDED_UNIT;
