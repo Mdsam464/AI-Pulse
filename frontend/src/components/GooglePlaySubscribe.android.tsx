@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { View, Text, StyleSheet, ActivityIndicator, Pressable } from "react-native";
 import { useIAP, getAvailablePurchases } from "expo-iap";
 import Button from "@/src/components/Button";
@@ -26,9 +26,11 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
   const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
+  const [loadingProducts, setLoadingProducts] = useState(true);
+  const [queryFailed, setQueryFailed] = useState(false);
   const [fallback, setFallback] = useState<Pricing | null>(null);
 
-  const { connected, subscriptions, fetchProducts, requestPurchase, finishTransaction } = useIAP({
+  const { connected, subscriptions, fetchProducts, requestPurchase, finishTransaction, reconnect } = useIAP({
     onPurchaseSuccess: async (purchase: any) => {
       try {
         setBusy(true);
@@ -56,9 +58,39 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
     },
   });
 
+  const loadProducts = useCallback(async () => {
+    setLoadingProducts(true);
+    setQueryFailed(false);
+    setError("");
+    try {
+      await fetchProducts({ skus: SKUS, type: "subs" });
+    } catch {
+      setQueryFailed(true);
+    } finally {
+      setLoadingProducts(false);
+    }
+  }, [fetchProducts]);
+
   useEffect(() => {
-    if (connected) fetchProducts({ skus: SKUS, type: "subs" });
-  }, [connected, fetchProducts]);
+    if (connected) loadProducts();
+  }, [connected, loadProducts]);
+
+  // If connected and the query finished but no products came back, treat it as
+  // a failed lookup so we can show guidance + a retry rather than dead buttons.
+  useEffect(() => {
+    if (connected && !loadingProducts && subscriptions.length === 0) {
+      setQueryFailed(true);
+    }
+  }, [connected, loadingProducts, subscriptions.length]);
+
+  const retry = async () => {
+    try {
+      await reconnect();
+    } catch {
+      /* ignore — loadProducts still attempts */
+    }
+    await loadProducts();
+  };
 
   // Backend fallback pricing (used only if live Play Store prices are unavailable).
   useEffect(() => {
@@ -181,6 +213,40 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
       <View style={styles.center} testID="billing-connecting">
         <ActivityIndicator color={colors.onBrandPrimary} />
         <Text style={styles.fine}>Connecting to Google Play…</Text>
+      </View>
+    );
+  }
+
+  if (loadingProducts && subscriptions.length === 0) {
+    return (
+      <View style={styles.center} testID="billing-loading-products">
+        <ActivityIndicator color={colors.onBrandPrimary} />
+        <Text style={styles.fine}>Loading plans…</Text>
+      </View>
+    );
+  }
+
+  // Products couldn't be loaded from Google Play — show guidance + retry
+  // instead of dead buttons. Usually means the app isn't installed from a
+  // Play testing track yet, or the products aren't active/propagated.
+  if (queryFailed && subscriptions.length === 0) {
+    return (
+      <View style={{ gap: spacing.md }} testID="billing-query-failed">
+        <Text style={styles.error}>Plans aren&apos;t available right now.</Text>
+        <Text style={styles.fine}>
+          This can happen if the app isn&apos;t installed from Google Play (Internal testing or
+          later), your Google account isn&apos;t a licensed tester, or the subscriptions were only
+          just published and are still propagating. Make sure you installed the app via the Play
+          testing link, then try again.
+        </Text>
+        <Button testID="billing-retry" title="Try again" onPress={retry} />
+        <Pressable testID="restore-purchases" onPress={restore} disabled={restoring || busy} hitSlop={8} style={styles.restoreBtn}>
+          {restoring ? (
+            <ActivityIndicator color={colors.onBrandPrimary} size="small" />
+          ) : (
+            <Text style={styles.restoreText}>Restore purchases</Text>
+          )}
+        </Pressable>
       </View>
     );
   }

@@ -61,3 +61,7 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - rewardedAd.ts awaits initAds() before loading; AdBanner.tsx waits for initAds() (ready gate) before rendering the banner.
 - Settings shows conditional "Ad Privacy Settings" row (free users, only when privacyOptionsRequirementStatus REQUIRED -> EEA/UK) calling AdsConsent.showPrivacyOptionsForm().
 - REQUIRES user to create+publish a GDPR consent message in AdMob console (Privacy & messaging > European regulations) for the form to actually appear. Native-only; validate on signed build.
+
+## Billing product-query resilience (Aug 2026)
+- GooglePlaySubscribe.android.tsx now handles fetchProducts failures: loading state, query-failed state with guidance + "Try again" (reconnect+refetch), and treats empty product list as failure. Prevents dead buttons on "Failed to query products". Restore still available in failed state.
+- Root cause of "Failed to query products" is environmental: app must be installed from a Play testing track (Internal/Closed), signed with the Play-expected key, tester account licensed, products/base plans Active, and allow propagation time.
