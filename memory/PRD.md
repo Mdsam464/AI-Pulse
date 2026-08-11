@@ -50,3 +50,8 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 ## Account Deletion (Aug 2026)
 - Backend: `DELETE /api/auth/account` (auth required) permanently deletes the user plus bookmarks, notification_preferences, and subscriptions. Verified via curl: me 200 -> delete 200 -> me 401 -> login 401.
 - Frontend: Settings "Delete Account" row (destructive) with confirm Alert -> AuthContext.deleteAccount() -> clears token/Google session -> redirects to /auth. Satisfies Play/App Store in-app account deletion requirement.
+
+## Play Service Account (rotated, Aug 2026)
+- New rotated key set as backend deployment secret env `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` (compact single-line JSON in backend/.env; NOT in source). Old leaked key deleted by user in Google Cloud.
+- Loader hardened to strip surrounding quotes before json.loads. Verified: verify endpoint returns 502 (real Google call) instead of 503 (unconfigured).
+- Production requires Redeploy/Publish for the env var to propagate.

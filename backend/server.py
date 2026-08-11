@@ -627,6 +627,9 @@ def load_play_sa_info():
     import json as _json
     raw = os.environ.get("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", "").strip()
     if raw and raw != "REPLACE_WITH_SERVICE_ACCOUNT_JSON":
+        # Some env parsers keep the surrounding quotes — strip a matching pair.
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+            raw = raw[1:-1]
         return _json.loads(raw)
     path = os.environ.get("GOOGLE_PLAY_SERVICE_ACCOUNT_FILE", str(ROOT_DIR / "google_play_sa.json"))
     if os.path.exists(path):
