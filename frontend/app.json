@@ -46,7 +46,8 @@
         {
           "androidAppId": "ca-app-pub-6740674974745080~3317727191"
         }
-      ]
+      ],
+      "@react-native-firebase/crashlytics"
     ],
     "experiments": {
       "typedRoutes": true

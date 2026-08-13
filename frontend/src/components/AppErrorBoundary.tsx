@@ -2,6 +2,7 @@ import React from "react";
 import { View, Text, StyleSheet, Pressable } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
+import { crash } from "@/src/utils/crash";
 
 type Props = { children: React.ReactNode };
 type State = { hasError: boolean; message: string };
@@ -17,7 +18,8 @@ export default class AppErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(error: any, info: any) {
-    // Keep a breadcrumb in logs for debugging release crashes.
+    // Report to Crashlytics + keep a breadcrumb in logs for debugging.
+    crash.recordError(error, info?.componentStack ? `componentStack: ${info.componentStack}` : undefined);
     // eslint-disable-next-line no-console
     console.log("AppErrorBoundary caught:", error?.message, info?.componentStack);
   }

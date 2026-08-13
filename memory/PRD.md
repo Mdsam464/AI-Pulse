@@ -76,3 +76,9 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - Added src/components/AppErrorBoundary.tsx wrapping the whole Stack in app/_layout.tsx -> uncaught RENDER errors show a "Something went wrong / Try again" screen instead of a full-app crash.
 - Added global ErrorUtils handler in _layout.tsx for ASYNC/promise errors: logs real message as "GlobalJSError" (capture via adb logcat) and prevents non-fatal errors from crashing.
 - Verified iteration_14: 25/25 backend pass; zero regression across all tabs/flows. Root JS error still needs the real message from Play Console Android vitals or adb logcat.
+
+## Firebase Crashlytics (Aug 2026)
+- Installed @react-native-firebase/crashlytics@26.1.0 (matches app/analytics 26.1.0); config plugin auto-added to app.json; firebase.json added (auto/debug collection). Uses existing google-services.json — no new keys.
+- src/utils/crash.ts (native, fully guarded) + crash.web.ts (no-op). Wired into AppErrorBoundary.componentDidCatch and global ErrorUtils handler in _layout.tsx (records JS crashes/non-fatals with breadcrumbs). crash.setUserId on login (x3) and cleared on logout/deleteAccount.
+- Admin Overview has "Send Test Crash (Crashlytics)" button (testID admin-test-crash) to verify on real builds.
+- Verified iteration_15: zero frontend regression; web no-ops clean. Native delivery requires a real build + Firebase console.

@@ -9,6 +9,7 @@ import { useIconFonts } from "@/src/hooks/use-icon-fonts";
 import { AuthProvider } from "@/src/context/AuthContext";
 import AppErrorBoundary from "@/src/components/AppErrorBoundary";
 import { analytics, Events } from "@/src/utils/analytics";
+import { crash } from "@/src/utils/crash";
 
 LogBox.ignoreAllLogs(true);
 SplashScreen.preventAutoHideAsync();
@@ -34,6 +35,7 @@ export default function RootLayout() {
     if (!eu?.setGlobalHandler) return;
     const previous = eu.getGlobalHandler?.();
     eu.setGlobalHandler((error: any, isFatal?: boolean) => {
+      crash.recordError(error, isFatal ? "Global handler (FATAL)" : "Global handler (non-fatal)");
       console.log("GlobalJSError", isFatal ? "FATAL" : "non-fatal", error?.message, "\n", error?.stack);
       if (!isFatal && previous) previous(error, isFatal);
     });

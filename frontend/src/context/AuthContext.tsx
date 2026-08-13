@@ -8,6 +8,7 @@ import {
 } from "@react-native-google-signin/google-signin";
 import { api, setToken, clearToken, getToken } from "@/src/lib/api";
 import { analytics, Events } from "@/src/utils/analytics";
+import { crash } from "@/src/utils/crash";
 
 const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
 
@@ -68,6 +69,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await setToken(res.token);
     setUser(res.user);
     analytics.identify(res.user.id);
+    crash.setUserId(res.user.id);
     analytics.setUser({ $email: res.user.email, $name: res.user.name });
     analytics.track(Events.LOGIN, { method: "google" });
   }, []);
@@ -94,6 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await setToken(res.token);
     setUser(res.user);
     analytics.identify(res.user.id);
+    crash.setUserId(res.user.id);
     analytics.setUser({ $email: res.user.email, $name: res.user.name });
     analytics.track(Events.LOGIN, { method: "email" });
   };
@@ -107,6 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await setToken(res.token);
     setUser(res.user);
     analytics.identify(res.user.id);
+    crash.setUserId(res.user.id);
     analytics.setUser({ $email: res.user.email, $name: res.user.name });
     analytics.track(Events.SIGN_UP, { method: "email" });
   };
@@ -166,6 +170,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await clearToken();
     setUser(null);
     analytics.reset();
+    crash.setUserId("");
   };
 
   const deleteAccount = async () => {
@@ -180,6 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await clearToken();
     setUser(null);
     analytics.reset();
+    crash.setUserId("");
   };
 
   return (

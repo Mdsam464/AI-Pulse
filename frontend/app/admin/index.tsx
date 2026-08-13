@@ -5,6 +5,7 @@ import { useRouter, useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import Button from "@/src/components/Button";
 import { api } from "@/src/lib/api";
+import { crash } from "@/src/utils/crash";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 type Tab = "overview" | "sources" | "logs";
@@ -103,6 +104,8 @@ export default function Admin() {
                 <Stat label="AI Summaries" value={stats.summaries} icon="zap" />
               </View>
               <Button testID="admin-ingest" title={ingesting ? "Ingesting…" : "Run Ingestion Now"} onPress={runIngest} loading={ingesting} style={{ marginTop: spacing.lg }} />
+              <Button testID="admin-test-crash" title="Send Test Crash (Crashlytics)" onPress={() => crash.testCrash()} variant="secondary" style={{ marginTop: spacing.md }} />
+              <Text style={styles.msg}>Forces a crash on a real build to verify Crashlytics — no effect on web/Expo Go.</Text>
               {msg ? <Text style={styles.msg}>{msg}</Text> : null}
             </View>
           )}
