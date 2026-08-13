@@ -1,0 +1,26 @@
+{
+  "summary": "REGRESSION SMOKE — PASS. Verified that adding 'com.google.android.gms.permission.AD_ID' to expo.android.permissions in /app/frontend/app.json (Play Console AD_ID compliance fix) did NOT break the app. Backend skipped per request. Frontend tested on mobile viewport 390x844 via web preview (EXPO_PUBLIC_BACKEND_URL). Metro bundled 1345 modules cleanly (see /var/log/supervisor/expo.out.log). No red screen, no console errors, no pageerror events during the full flow. Verified: (1) BOOT — welcome screen renders with 'Get Started' button visible; testID='app-error-boundary' NOT present. (2) AUTH — tapped Get Started → /auth (defaults to Sign Up as documented) → tapped [data-testid=auth-toggle-mode] → submit label flipped to 'Log In' → filled [data-testid=auth-email-input]=review@aipulse.app, [data-testid=auth-password-input]=Review2026! → tapped [data-testid=auth-submit] → landed on '/' with [data-testid=home-screen] present. (3) HOME — scrolls (wheel +1200px), featured article + latest list visible. (4) ALL 5 TABS render with no error boundary and scroll cleanly: /=home-screen, /search=search-screen, /saved=saved-screen, /premium=premium-screen, /settings=settings-screen. (5) ARTICLE DETAIL — tapped [data-testid=featured-article] → [data-testid=article-detail] present → 'AI Takeaway' summary block rendered with bullet list (cached, no paywall). (6) FINAL — testID='app-error-boundary' NEVER appeared at any point. 0 console errors, 0 pageerror events captured. The android.permissions manifest change is native-only and has zero runtime effect on web, exactly as expected.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_16.json"],
+  "action_items": [
+    "NONE — the app.json expo.android.permissions=['com.google.android.gms.permission.AD_ID'] change is safe to ship. It is a native-manifest-only change with zero effect on JS bundle / web runtime. Safe for the next Android production build to satisfy Google Play's AD_ID compliance warning."
+  ],
+  "critical_code_review_comments": [
+    "app.json android.permissions correctly declares only 'com.google.android.gms.permission.AD_ID' — minimal, targeted addition. No other permissions accidentally introduced. Reference: /app/frontend/app.json:18-20.",
+    "The permission entry sits alongside the existing google-services.json + react-native-google-mobile-ads plugin (androidAppId ca-app-pub-6740674974745080~3317727191), so the AD_ID declaration in Play Console now matches the manifest.",
+    "Informational (pre-existing, unrelated to this iteration): iosAppId missing warning in Metro logs for react-native-google-mobile-ads and expo@54.0.35 vs expected 54.0.36 — both non-blocking and pre-existed in iterations 14 and 15."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (skipped per request)", "frontend": "100% — all regression bullets verified with zero errors"},
+  "seed_data_creation": "Used already-seeded reviewer account (review@aipulse.app / Review2026!) from /app/memory/test_credentials.md. No new seed data required.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "This iteration was a native-manifest-only regression smoke for the Play Console AD_ID permission fix. Nothing changed at runtime on web — the fix is validated on the Android build side via `expo config --type introspect`. For any future iteration: /auth defaults to Sign Up mode on the web preview; always tap [data-testid=auth-toggle-mode] first before filling reviewer/admin credentials, otherwise submit sends a Sign Up request. Correct TextInput testIDs are 'auth-email-input' and 'auth-password-input' (NOT 'auth-email'/'auth-password'). Bottom tabs are best navigated by direct route (/, /search, /saved, /premium, /settings) — the tab bar itself does not have per-tab testIDs.",
+  "rca_of_issue": "N/A — no bug. Regression sweep for the app.json android.permissions AD_ID addition. Confirmed no impact on boot, auth, navigation, article detail, or AI summary rendering."
+}

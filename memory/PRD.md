@@ -82,3 +82,7 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - src/utils/crash.ts (native, fully guarded) + crash.web.ts (no-op). Wired into AppErrorBoundary.componentDidCatch and global ErrorUtils handler in _layout.tsx (records JS crashes/non-fatals with breadcrumbs). crash.setUserId on login (x3) and cleared on logout/deleteAccount.
 - Admin Overview has "Send Test Crash (Crashlytics)" button (testID admin-test-crash) to verify on real builds.
 - Verified iteration_15: zero frontend regression; web no-ops clean. Native delivery requires a real build + Firebase console.
+
+## AD_ID permission fix (Aug 2026)
+- Added com.google.android.gms.permission.AD_ID to expo.android.permissions in app.json (recent AdMob/Firebase SDKs no longer auto-add it). Verified present in manifest via `expo config --type introspect`. Regression: iteration_16 zero regression.
+- User must: redeploy + new Android build, then in Play Console re-enable release-blocking errors on the Advertising ID declaration.
