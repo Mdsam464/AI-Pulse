@@ -71,3 +71,8 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - Fix: src/lib/api.ts now uses AbortController 15s timeout + graceful network-error (isNetwork). app/(tabs)/index.tsx feed shows error state + Retry (testID feed-retry) on failure; FlatList stays scrollable.
 - Verified by testing_agent iteration_13: 25/25 backend pass; all 5 tabs load+scroll; article detail scrolls+summary; network-abort shows Retry and recovers. Ads/billing native-only skipped.
 - IMPORTANT for resubmit: ensure production backend is deployed/reachable and the build points to the production EXPO_PUBLIC_BACKEND_URL (redeploy before generating the build).
+
+## Crash resilience for JavascriptException (Aug 2026)
+- Added src/components/AppErrorBoundary.tsx wrapping the whole Stack in app/_layout.tsx -> uncaught RENDER errors show a "Something went wrong / Try again" screen instead of a full-app crash.
+- Added global ErrorUtils handler in _layout.tsx for ASYNC/promise errors: logs real message as "GlobalJSError" (capture via adb logcat) and prevents non-fatal errors from crashing.
+- Verified iteration_14: 25/25 backend pass; zero regression across all tabs/flows. Root JS error still needs the real message from Play Console Android vitals or adb logcat.

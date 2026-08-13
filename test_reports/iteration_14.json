@@ -1,0 +1,32 @@
+{
+  "summary": "Regression verification for the newly-added global React Error Boundary (src/components/AppErrorBoundary.tsx) wrapping the navigation tree in app/_layout.tsx — ALL PASS. Backend: 25/25 pytest tests in /app/backend/tests/test_api.py pass in 13.63s, covering /api/articles, /api/articles/featured, /api/articles/{id}, POST /api/auth/login, GET /api/auth/me, POST /api/articles/{id}/summarize (cached + free-tier 402 paywall), bookmarks, notifications, subscription, and admin endpoints. Frontend (mobile viewport 390x844, web preview): (1) App boots normally — no white screen, reaches /welcome; testID='app-error-boundary' is NOT present at any point (verified after boot, after login, on every tab, on article detail, and after back navigation). (2) Tap Get Started → /auth. Toggled to Log in and submitted review@aipulse.app / Review2026! → reached '/' with testID='home-screen' present. (3) Home feed FlatList scrolls (scrollTop 0 → 1500). (4) All 5 bottom tabs reachable and correct testIDs render: Home (home-screen, /), Search (search-screen, /search, scrolls 0→400), Saved (saved-screen, /saved), Premium (premium-screen, /premium), Settings (settings-screen, /settings). (5) Tapped featured-article → /article/art_e2142c8f103223d2 → article-detail testID present; detail scrolls (0→332); cached 'AI Takeaway / AI summary' text renders (as expected for this article — no generate-summary button, free-tier paywall/generation path separately covered by pytest TestSummary tests). (6) Back navigation returned to home-screen cleanly; no crash, no error boundary. AppErrorBoundary code review confirms correct componentDidCatch/getDerivedStateFromError implementation, testID='app-error-boundary' + testID='error-retry' on recovery UI, and it wraps the entire AuthProvider+Stack subtree so any downstream render error will be caught. Native-only paths (AdMob, Google Play billing, native Google Sign-In) correctly skipped per request.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/test_reports/iteration_14.json",
+    "/app/test_reports/pytest/iter14_results.xml",
+    "/app/backend/tests/test_api.py"
+  ],
+  "action_items": [
+    "NONE — the AppErrorBoundary wrapper is a pure additive resilience layer and introduces zero regression: boot, login, home feed + scroll, all 5 tabs, article detail + scroll, cached AI summary, and back navigation all work exactly as they did in iteration_13. Safe to resubmit the Android production build."
+  ],
+  "critical_code_review_comments": [
+    "AppErrorBoundary is correctly implemented: static getDerivedStateFromError sets hasError+message from error.message, componentDidCatch logs a breadcrumb to console (helpful for release-crash triage), reset() clears the error and rerenders children. testID='app-error-boundary' + testID='error-retry' are present on the recovery UI as promised in the review request. All text is wrapped in <Text>, styles use StyleSheet.create, colors/spacing/radius from theme. Reference: /app/frontend/src/components/AppErrorBoundary.tsx:12-48.",
+    "Placement in _layout.tsx is correct: <GestureHandlerRootView><SafeAreaProvider><AppErrorBoundary><AuthProvider><Stack>… — so it catches render errors from AuthProvider and every Stack.Screen child (welcome, auth, onboarding, (tabs), article/[id], paywall, admin, contact) while still being INSIDE SafeAreaProvider so the recovery UI respects notches. Reference: /app/frontend/app/_layout.tsx:33-51.",
+    "Caveat (informational, not a bug): React Error Boundaries do not catch errors thrown inside event handlers, async code (Promise rejections), or setTimeout callbacks. The original Play crash log said 'com.facebook.react.common.JavascriptException (no JS detail available)', which is most commonly a render-tree failure — so this boundary is the right defense. If the underlying crash was in an async handler, adding a top-level Promise unhandledrejection listener or per-screen try/catch may still be needed. Not blocking.",
+    "No deprecated Expo packages in the touched files (no expo-av, expo-barcode-scanner, or expo-background-fetch). SafeAreaView is from react-native-safe-area-context (correct).",
+    "Backend server.py hard-codes the LLM model string for summaries; unchanged from iteration_13 and unrelated to this fix."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (25/25 pytest tests pass in 13.63s)", "frontend": "100% — no error boundary triggered anywhere in the flow; boot, login, home scroll, all 5 tabs (Home/Search/Saved/Premium/Settings), article detail scroll, cached AI summary, and back nav all verified on 390x844 web preview"},
+  "seed_data_creation": "Used the already-seeded reviewer account review@aipulse.app / Review2026! (premium, onboarding complete). No additional seed data required.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "The AppErrorBoundary is a passive safety net — to actively verify the fallback UI on the web preview, you can force an error by injecting `throw new Error('test')` into any screen and confirming testID='app-error-boundary' + testID='error-retry' appear and that tapping error-retry restores the previous screen. For normal regression, iteration_14's flow (welcome → auth → login → home → scroll → 5 tabs → article detail → back) is sufficient and takes ~30s. Reviewer creds seed on backend startup so no manual seed needed. When logging in on the web preview, the /auth screen defaults to Sign Up mode — you MUST tap 'Log in' first (bottom of the auth screen) before filling reviewer credentials, otherwise you get 'Email already registered'.",
+  "rca_of_issue": "N/A — no regression found. The added Error Boundary is purely additive and correctly placed. Original production Android crash (com.facebook.react.common.JavascriptException) is now caught at the React tree root: any uncaught render error surfaces the 'Something went wrong / Try again' screen instead of terminating the app process."
+}
