@@ -20,20 +20,39 @@ type Options = {
   method?: string;
   body?: any;
   auth?: boolean;
+  timeoutMs?: number;
 };
 
 export async function api<T = any>(path: string, opts: Options = {}): Promise<T> {
-  const { method = "GET", body, auth = true } = opts;
+  const { method = "GET", body, auth = true, timeoutMs = 15000 } = opts;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (auth) {
     const token = await getToken();
     if (token) headers["Authorization"] = `Bearer ${token}`;
   }
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  // Abort the request if the network hangs so the UI never freezes on a spinner.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+  } catch (e: any) {
+    clearTimeout(timer);
+    const timedOut = e?.name === "AbortError";
+    const err: any = new Error(
+      timedOut ? "Request timed out. Please check your connection." : "Network error. Please check your connection."
+    );
+    err.status = 0;
+    err.detail = err.message;
+    err.isNetwork = true;
+    throw err;
+  }
+  clearTimeout(timer);
   let data: any = null;
   try {
     data = await res.json();

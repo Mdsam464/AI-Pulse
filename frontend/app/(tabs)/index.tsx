@@ -22,6 +22,7 @@ export default function Home() {
   const [featured, setFeatured] = useState<Article | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   const load = useCallback(async (cat: string) => {
     const [list, feat] = await Promise.all([
@@ -36,7 +37,10 @@ export default function Home() {
     useCallback(() => {
       let active = true;
       setLoading(true);
-      load(category).finally(() => active && setLoading(false));
+      setLoadError(false);
+      load(category)
+        .catch(() => active && setLoadError(true))
+        .finally(() => active && setLoading(false));
       return () => {
         active = false;
       };
@@ -45,8 +49,14 @@ export default function Home() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await load(category);
-    setRefreshing(false);
+    setLoadError(false);
+    try {
+      await load(category);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const renderHeader = () => (
@@ -95,8 +105,15 @@ export default function Home() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.brand} />}
           ListEmptyComponent={
             <View style={styles.center}>
-              <Feather name="inbox" size={40} color={colors.muted} />
-              <Text style={styles.emptyText}>No stories here yet. Pull to refresh.</Text>
+              <Feather name={loadError ? "wifi-off" : "inbox"} size={40} color={colors.muted} />
+              <Text style={styles.emptyText}>
+                {loadError ? "Couldn't load stories. Pull down to try again." : "No stories here yet. Pull to refresh."}
+              </Text>
+              {loadError ? (
+                <Pressable testID="feed-retry" onPress={onRefresh} style={styles.retryBtn}>
+                  <Text style={styles.retryText}>Retry</Text>
+                </Pressable>
+              ) : null}
             </View>
           }
           contentContainerStyle={{ paddingBottom: spacing["2xl"] }}
@@ -113,7 +130,9 @@ const styles = StyleSheet.create({
   proBadge: { position: "absolute", right: spacing.lg, flexDirection: "row", alignItems: "center", gap: 3, backgroundColor: colors.brand, paddingHorizontal: spacing.sm, paddingVertical: 3, borderRadius: radius.pill },
   proText: { color: colors.onBrandPrimary, fontSize: 10, fontWeight: "800", fontFamily: fonts.text },
   center: { paddingVertical: spacing["3xl"], alignItems: "center", justifyContent: "center", gap: spacing.md },
-  emptyText: { color: colors.muted, fontSize: fontSize.base, fontFamily: fonts.text },
+  emptyText: { color: colors.muted, fontSize: fontSize.base, fontFamily: fonts.text, textAlign: "center", paddingHorizontal: spacing.xl },
+  retryBtn: { marginTop: spacing.sm, paddingHorizontal: spacing.xl, paddingVertical: spacing.md, borderRadius: radius.pill, backgroundColor: colors.brand },
+  retryText: { color: colors.onBrandPrimary, fontSize: fontSize.base, fontWeight: "700", fontFamily: fonts.text },
   hero: { height: 280, marginHorizontal: spacing.lg, marginBottom: spacing.lg, borderRadius: radius.lg, overflow: "hidden", backgroundColor: colors.surfaceSecondary },
   heroContent: { flex: 1, justifyContent: "flex-end", padding: spacing.lg },
   heroBadge: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", backgroundColor: colors.brand, paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: radius.pill, marginBottom: spacing.sm },

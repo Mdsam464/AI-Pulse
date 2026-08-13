@@ -65,3 +65,9 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 ## Billing product-query resilience (Aug 2026)
 - GooglePlaySubscribe.android.tsx now handles fetchProducts failures: loading state, query-failed state with guidance + "Try again" (reconnect+refetch), and treats empty product list as failure. Prevents dead buttons on "Failed to query products". Restore still available in failed state.
 - Root cause of "Failed to query products" is environmental: app must be installed from a Play testing track (Internal/Closed), signed with the Play-expected key, tester account licensed, products/base plans Active, and allow propagation time.
+
+## Play "Unresponsive app" rejection fix (Aug 2026)
+- Root cause (most probable): api() had NO network timeout -> if backend slow/unreachable, every screen stuck on infinite spinner = appears frozen/unresponsive.
+- Fix: src/lib/api.ts now uses AbortController 15s timeout + graceful network-error (isNetwork). app/(tabs)/index.tsx feed shows error state + Retry (testID feed-retry) on failure; FlatList stays scrollable.
+- Verified by testing_agent iteration_13: 25/25 backend pass; all 5 tabs load+scroll; article detail scrolls+summary; network-abort shows Retry and recovers. Ads/billing native-only skipped.
+- IMPORTANT for resubmit: ensure production backend is deployed/reachable and the build points to the production EXPO_PUBLIC_BACKEND_URL (redeploy before generating the build).
