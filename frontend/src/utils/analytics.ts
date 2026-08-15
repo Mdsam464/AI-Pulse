@@ -60,6 +60,21 @@ export const analytics = {
       /* ignore */
     }
   },
+  // GA4 user properties (values coerced to strings) — used for funnel/segment breakdowns.
+  registerSuperProps(props: Props) {
+    try {
+      const c = instance();
+      if (!c) return;
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(props)) {
+        if (v === undefined || v === null) continue;
+        out[k.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 40)] = String(v);
+      }
+      c.setUserProperties(out);
+    } catch {
+      /* ignore */
+    }
+  },
   // GA4 standard `purchase` event — populates Firebase/GA4 revenue reports.
   trackPurchase(data: { productId: string; productName?: string; plan?: string; value?: number; currency?: string; transactionId?: string }) {
     try {
@@ -92,8 +107,10 @@ export const Events = {
   SIGN_UP: "Sign Up",
   LOGIN: "Login",
   ONBOARDING_COMPLETE: "Onboarding Complete",
+  FEED_VIEWED: "Feed Viewed",
   ARTICLE_VIEWED: "Article Viewed",
   AI_SUMMARY_GENERATED: "AI Summary Generated",
+  FREE_LIMIT_REACHED: "Free Summary Limit Reached",
   PAYWALL_VIEWED: "Paywall Viewed",
   SUBSCRIBE_TAPPED: "Subscribe Tapped",
   PURCHASE_SUCCESS: "Purchase Success",

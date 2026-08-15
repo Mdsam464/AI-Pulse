@@ -50,6 +50,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Keep analytics super properties in sync with the user's premium status/plan
+  // so every event can be broken down by these in funnels.
+  useEffect(() => {
+    analytics.registerSuperProps({
+      is_premium: !!user?.is_premium,
+      plan: user?.subscription?.plan || (user?.is_premium ? "premium" : "free"),
+      logged_in: !!user,
+    });
+  }, [user?.is_premium, user?.subscription?.plan, user]);
+
   const refresh = useCallback(async () => {
     try {
       const res = await api<{ user: User }>("/auth/me");

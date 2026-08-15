@@ -70,6 +70,7 @@ export default function ArticleDetail() {
     } catch (e: any) {
       if (e?.status === 402) {
         setShowAdChoice(true);
+        analytics.track(Events.FREE_LIMIT_REACHED, { article_id: id });
         analytics.track(Events.AD_CHOICE_SHOWN, { article_id: id });
       } else {
         setSummaryError(e?.detail || "Could not generate summary.");

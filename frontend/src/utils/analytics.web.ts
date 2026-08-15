@@ -10,6 +10,7 @@ try {
     autocapture: true,
     record_sessions_percent: 100,
   });
+  mixpanel.register({ platform: "web" });
   ready = true;
 } catch {
   ready = false;
@@ -28,6 +29,14 @@ export const analytics = {
   identify(id: string) {
     try {
       if (ready) mixpanel.identify(id);
+    } catch {
+      /* ignore */
+    }
+  },
+  // Super properties attached to every subsequent event (great for funnel breakdowns).
+  registerSuperProps(props: Props) {
+    try {
+      if (ready) mixpanel.register(props);
     } catch {
       /* ignore */
     }
@@ -68,8 +77,10 @@ export const Events = {
   SIGN_UP: "Sign Up",
   LOGIN: "Login",
   ONBOARDING_COMPLETE: "Onboarding Complete",
+  FEED_VIEWED: "Feed Viewed",
   ARTICLE_VIEWED: "Article Viewed",
   AI_SUMMARY_GENERATED: "AI Summary Generated",
+  FREE_LIMIT_REACHED: "Free Summary Limit Reached",
   PAYWALL_VIEWED: "Paywall Viewed",
   SUBSCRIBE_TAPPED: "Subscribe Tapped",
   PURCHASE_SUCCESS: "Purchase Success",

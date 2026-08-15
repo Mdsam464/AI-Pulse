@@ -95,3 +95,8 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - Added analytics.trackPurchase in analytics.ts (Firebase GA4 standard `purchase` event via logPurchase: value+currency+items+transaction_id) and analytics.web.ts (Mixpanel Purchase + people.track_charge).
 - GooglePlaySubscribe.android.tsx: added paidPhaseFor/priceInfoFor (numeric price+currency from Play pricing phase), captured pending purchase in a ref at buy(); on success fires PURCHASE_SUCCESS + trackPurchase with real value/currency/transaction_id; subscribe_tapped now includes value/currency.
 - Native-only; revenue shows in Firebase/GA4 only after a real Play purchase in a signed build. Smoke: app boots clean, no regression.
+
+## Mixpanel funnels/flows (Aug 2026, web-only per user)
+- Added events FEED_VIEWED and FREE_LIMIT_REACHED; enriched existing. Super properties via analytics.registerSuperProps (web: mixpanel.register platform/is_premium/plan/logged_in on user change; native: GA4 setUserProperties). platform=web registered at Mixpanel init.
+- Feed fires FEED_VIEWED (category,count); article fires FREE_LIMIT_REACHED on 402 before AD_CHOICE_SHOWN.
+- Firebase kept on native (dual). Verified web: mixpanel /track + /engage requests fire across login->feed->article->summary. Native funnels not in Mixpanel by design.

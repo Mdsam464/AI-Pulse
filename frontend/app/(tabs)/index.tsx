@@ -11,6 +11,7 @@ import DigestCard from "@/src/components/DigestCard";
 import AdBanner from "@/src/components/AdBanner";
 import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
+import { analytics, Events } from "@/src/utils/analytics";
 import { colors, spacing, fontSize, fonts, radius, CATEGORIES } from "@/src/theme";
 
 export default function Home() {
@@ -31,6 +32,7 @@ export default function Home() {
     ]);
     setArticles(list.articles.filter((a) => a.id !== feat.article?.id));
     setFeatured(feat.article);
+    analytics.track(Events.FEED_VIEWED, { category: cat, count: list.articles.length });
   }, []);
 
   useFocusEffect(
