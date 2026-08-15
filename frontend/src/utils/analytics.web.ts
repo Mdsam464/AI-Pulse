@@ -32,6 +32,21 @@ export const analytics = {
       /* ignore */
     }
   },
+  trackPurchase(data: { productId: string; productName?: string; plan?: string; value?: number; currency?: string; transactionId?: string }) {
+    try {
+      if (!ready) return;
+      mixpanel.track("Purchase", {
+        product_id: data.productId,
+        plan: data.plan,
+        value: data.value,
+        currency: data.currency,
+        transaction_id: data.transactionId,
+      });
+      if (typeof data.value === "number") mixpanel.people.track_charge(data.value);
+    } catch {
+      /* never let analytics break the app */
+    }
+  },
   setUser(props: Props) {
     try {
       if (ready) mixpanel.people.set(props);

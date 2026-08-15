@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, ActivityIndicator, Pressable } from "react-native";
 import { useIAP, getAvailablePurchases } from "expo-iap";
 import Button from "@/src/components/Button";
@@ -29,6 +29,9 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [queryFailed, setQueryFailed] = useState(false);
   const [fallback, setFallback] = useState<Pricing | null>(null);
+  // Captures the plan + price of the purchase in flight so we can log accurate
+  // revenue to Firebase/GA4 when it succeeds (subscriptions state stays fresh here).
+  const pending = useRef<{ plan?: PlanKey; productId?: string; value?: number; currency?: string }>({});
 
   const { connected, subscriptions, fetchProducts, requestPurchase, finishTransaction, reconnect } = useIAP({
     onPurchaseSuccess: async (purchase: any) => {
@@ -44,7 +47,17 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
         });
         await finishTransaction({ purchase, isConsumable: false });
         await refresh();
-        analytics.track(Events.PURCHASE_SUCCESS, { product_id: purchase.productId });
+        const pid = purchase.productId ?? pending.current.productId ?? "";
+        const plan: PlanKey = pid === PLANS.annual.productId ? "annual" : "monthly";
+        analytics.track(Events.PURCHASE_SUCCESS, { product_id: pid, plan });
+        analytics.trackPurchase({
+          productId: pid,
+          productName: plan === "annual" ? "AI Pulse Premium (Annual)" : "AI Pulse Premium (Monthly)",
+          plan,
+          value: pending.current.value,
+          currency: pending.current.currency,
+          transactionId: purchase.transactionId || purchase.orderId || purchase.purchaseToken,
+        });
         onSuccess?.();
       } catch (e: any) {
         setError(e?.detail || "We couldn't verify your purchase. Please try again.");
@@ -120,8 +133,8 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
     return offer?.offerToken || offer?.offerTokenAndroid;
   };
 
-  // Live localized recurring price from Google Play (the paid phase, skipping the free-trial phase).
-  const livePriceFor = (productId: string, basePlanId: string): string | undefined => {
+  // The paid recurring pricing phase (skips the free-trial phase).
+  const paidPhaseFor = (productId: string, basePlanId: string): any | undefined => {
     const offer = offerFor(productId, basePlanId);
     const phases: any[] =
       offer?.pricingPhases?.pricingPhaseList ||
@@ -129,10 +142,24 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
       offer?.pricingPhaseList ||
       [];
     if (!phases.length) return undefined;
-    const paid =
-      [...phases].reverse().find((p: any) => Number(p.priceAmountMicros || 0) > 0) ||
-      phases[phases.length - 1];
+    return [...phases].reverse().find((p: any) => Number(p.priceAmountMicros || 0) > 0) || phases[phases.length - 1];
+  };
+
+  // Live localized recurring price string from Google Play.
+  const livePriceFor = (productId: string, basePlanId: string): string | undefined => {
+    const paid = paidPhaseFor(productId, basePlanId);
     return paid?.formattedPrice || paid?.formattedPriceAndroid;
+  };
+
+  // Numeric price + currency for revenue analytics.
+  const priceInfoFor = (productId: string, basePlanId: string): { value?: number; currency?: string } => {
+    const paid = paidPhaseFor(productId, basePlanId);
+    if (!paid) return {};
+    const micros = Number(paid.priceAmountMicros || paid.priceAmountMicrosAndroid || 0);
+    return {
+      value: micros > 0 ? Math.round((micros / 1e6) * 100) / 100 : undefined,
+      currency: paid.priceCurrencyCode || paid.priceCurrencyCodeAndroid,
+    };
   };
 
   // Prefer live Play Store price, then backend fallback, then a hardcoded default.
@@ -149,7 +176,9 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
     setError("");
     setInfo("");
     const { productId, basePlanId } = PLANS[plan];
-    analytics.track(Events.SUBSCRIBE_TAPPED, { plan, product_id: productId });
+    const info = priceInfoFor(productId, basePlanId);
+    pending.current = { plan, productId, value: info.value, currency: info.currency };
+    analytics.track(Events.SUBSCRIBE_TAPPED, { plan, product_id: productId, value: info.value, currency: info.currency });
     const token = offerTokenFor(productId, basePlanId);
     const subscriptionOffers = token ? [{ sku: productId, offerToken: token }] : undefined;
     try {

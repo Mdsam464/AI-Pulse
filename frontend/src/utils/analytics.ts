@@ -60,6 +60,21 @@ export const analytics = {
       /* ignore */
     }
   },
+  // GA4 standard `purchase` event — populates Firebase/GA4 revenue reports.
+  trackPurchase(data: { productId: string; productName?: string; plan?: string; value?: number; currency?: string; transactionId?: string }) {
+    try {
+      const c = instance();
+      if (!c) return;
+      const items = [{ item_id: data.productId, item_name: data.productName || data.productId }];
+      const payload: Props = { items };
+      if (typeof data.value === "number") payload.value = data.value;
+      if (data.currency) payload.currency = data.currency;
+      if (data.transactionId) payload.transaction_id = data.transactionId;
+      c.logPurchase(payload);
+    } catch {
+      /* never let analytics break the app */
+    }
+  },
   setUser(_props: Props) {
     // Intentionally not forwarding email/name to GA to avoid sending PII.
   },

@@ -90,3 +90,8 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 ## Price update (Aug 2026)
 - App display/fallback updated: monthly $7.99->$3.99, annual $70.99->$19.99 in backend DEFAULT_PRICING (/api/subscription/pricing), GooglePlaySubscribe.android.tsx static default, and premium.tsx fine print. SmartUpsell savings auto-recompute.
 - REAL charged prices must be set in Google Play Console base plans (aipulse-monthly, aipulse-annual) per currency: USD 3.99/19.99, INR 99/599, etc. App shows live localized Play price first; fallback used only when live unavailable.
+
+## Purchase/subscription analytics (Aug 2026)
+- Added analytics.trackPurchase in analytics.ts (Firebase GA4 standard `purchase` event via logPurchase: value+currency+items+transaction_id) and analytics.web.ts (Mixpanel Purchase + people.track_charge).
+- GooglePlaySubscribe.android.tsx: added paidPhaseFor/priceInfoFor (numeric price+currency from Play pricing phase), captured pending purchase in a ref at buy(); on success fires PURCHASE_SUCCESS + trackPurchase with real value/currency/transaction_id; subscribe_tapped now includes value/currency.
+- Native-only; revenue shows in Firebase/GA4 only after a real Play purchase in a signed build. Smoke: app boots clean, no regression.
