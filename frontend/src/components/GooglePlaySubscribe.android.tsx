@@ -140,7 +140,7 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
     const { productId, basePlanId, period } = PLANS[plan];
     const live = livePriceFor(productId, basePlanId);
     const fb = fallback?.[plan];
-    const price = live || fb?.price || (plan === "monthly" ? "$7.99" : "$70.99");
+    const price = live || fb?.price || (plan === "monthly" ? "$3.99" : "$19.99");
     const per = fb?.period || period;
     return `${plan === "monthly" ? "Monthly" : "Annual"} · ${price}/${per}`;
   };

@@ -86,3 +86,7 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 ## AD_ID permission fix (Aug 2026)
 - Added com.google.android.gms.permission.AD_ID to expo.android.permissions in app.json (recent AdMob/Firebase SDKs no longer auto-add it). Verified present in manifest via `expo config --type introspect`. Regression: iteration_16 zero regression.
 - User must: redeploy + new Android build, then in Play Console re-enable release-blocking errors on the Advertising ID declaration.
+
+## Price update (Aug 2026)
+- App display/fallback updated: monthly $7.99->$3.99, annual $70.99->$19.99 in backend DEFAULT_PRICING (/api/subscription/pricing), GooglePlaySubscribe.android.tsx static default, and premium.tsx fine print. SmartUpsell savings auto-recompute.
+- REAL charged prices must be set in Google Play Console base plans (aipulse-monthly, aipulse-annual) per currency: USD 3.99/19.99, INR 99/599, etc. App shows live localized Play price first; fallback used only when live unavailable.

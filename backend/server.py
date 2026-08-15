@@ -579,8 +579,8 @@ async def set_notif_prefs(body: NotifPrefBody, user: dict = Depends(current_user
 
 # Fallback pricing shown when live Google Play prices aren't available.
 DEFAULT_PRICING = {
-    "monthly": {"product_id": "aipulse_monthly", "base_plan_id": "aipulse-monthly", "price": "$7.99", "period": "mo"},
-    "annual": {"product_id": "aipulse_annual", "base_plan_id": "aipulse-annual", "price": "$70.99", "period": "yr"},
+    "monthly": {"product_id": "aipulse_monthly", "base_plan_id": "aipulse-monthly", "price": "$3.99", "period": "mo"},
+    "annual": {"product_id": "aipulse_annual", "base_plan_id": "aipulse-annual", "price": "$19.99", "period": "yr"},
 }
 
 

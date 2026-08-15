@@ -77,7 +77,7 @@ export default function Premium() {
       {!isPremium && Platform.OS === "android" ? (
         <View style={styles.ctaWrap}>
           <Button testID="premium-start-trial" title="Start 7-Day Free Trial" onPress={() => router.push("/paywall")} />
-          <Text style={styles.fine}>Then {pricing?.monthly?.price || "$7.99"}/{pricing?.monthly?.period || "mo"} or {pricing?.annual?.price || "$70.99"}/{pricing?.annual?.period || "yr"} · Cancel anytime</Text>
+          <Text style={styles.fine}>Then {pricing?.monthly?.price || "$3.99"}/{pricing?.monthly?.period || "mo"} or {pricing?.annual?.price || "$19.99"}/{pricing?.annual?.period || "yr"} · Cancel anytime</Text>
         </View>
       ) : null}
     </ScrollView>
