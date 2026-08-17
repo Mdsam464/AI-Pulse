@@ -726,6 +726,65 @@ async def admin_stats(user: dict = Depends(admin_user)):
     }
 
 
+@api_router.get("/admin/revenue")
+async def admin_revenue(user: dict = Depends(admin_user)):
+    """Subscriber counts + estimated MRR/ARR from stored subscription data.
+    Estimates use default USD pricing; real localized Play prices vary by country."""
+    def price_of(s: str) -> float:
+        try:
+            return float(str(s).replace("$", "").strip())
+        except Exception:
+            return 0.0
+
+    monthly_price = price_of(DEFAULT_PRICING["monthly"]["price"])   # e.g. 3.99
+    annual_price = price_of(DEFAULT_PRICING["annual"]["price"])     # e.g. 19.99
+
+    active = await db.users.count_documents({"subscription.status": "active"})
+    trialing = await db.users.count_documents({"subscription.status": "trial"})
+    cancelled = await db.users.count_documents({"subscription.status": "cancelled"})
+    total_users = await db.users.count_documents({})
+
+    # Iterate paying/trial users to classify monthly vs annual and compute MRR.
+    cursor = db.users.find(
+        {"subscription.status": {"$in": ["active", "trial"]}},
+        {"_id": 0, "subscription": 1},
+    )
+    monthly_count = annual_count = 0
+    mrr = 0.0
+    trial_pipeline_mrr = 0.0
+    async for u in cursor:
+        sub = u.get("subscription") or {}
+        base = str(sub.get("base_plan") or "").lower()
+        is_annual = "annual" in base
+        monthly_equiv = (annual_price / 12.0) if is_annual else monthly_price
+        if is_annual:
+            annual_count += 1
+        else:
+            monthly_count += 1
+        if sub.get("status") == "active":
+            mrr += monthly_equiv
+        else:  # trial — potential revenue once it converts
+            trial_pipeline_mrr += monthly_equiv
+
+    mrr = round(mrr, 2)
+    return {
+        "currency": "USD",
+        "note": "Estimate based on default USD pricing; localized Play prices vary.",
+        "subscribers": {
+            "active": active,
+            "trialing": trialing,
+            "cancelled": cancelled,
+            "total_premium": active + trialing,
+            "total_users": total_users,
+        },
+        "plans": {"monthly": monthly_count, "annual": annual_count},
+        "mrr": mrr,
+        "arr": round(mrr * 12.0, 2),
+        "trial_pipeline_mrr": round(trial_pipeline_mrr, 2),
+        "prices": {"monthly": monthly_price, "annual": annual_price},
+    }
+
+
 @api_router.get("/admin/sources")
 async def admin_get_sources(user: dict = Depends(admin_user)):
     sources = await db.news_sources.find({}, {"_id": 0}).to_list(200)

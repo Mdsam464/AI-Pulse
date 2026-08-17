@@ -100,3 +100,7 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - Added events FEED_VIEWED and FREE_LIMIT_REACHED; enriched existing. Super properties via analytics.registerSuperProps (web: mixpanel.register platform/is_premium/plan/logged_in on user change; native: GA4 setUserProperties). platform=web registered at Mixpanel init.
 - Feed fires FEED_VIEWED (category,count); article fires FREE_LIMIT_REACHED on 402 before AD_CHOICE_SHOWN.
 - Firebase kept on native (dual). Verified web: mixpanel /track + /engage requests fire across login->feed->article->summary. Native funnels not in Mixpanel by design.
+
+## Admin Revenue Dashboard (Aug 2026)
+- Backend GET /api/admin/revenue (admin-only): active/trialing/cancelled counts, monthly/annual split (from subscription.base_plan), estimated MRR (active only, annual/12) + ARR, trial_pipeline_mrr, prices, total users. Uses DEFAULT_PRICING USD.
+- Frontend admin "Revenue" tab: two MRR/ARR hero cards + stat grid + trial pipeline + estimate note. Verified web e2e (MRR $7.98/ARR $95.76 with seeded data).

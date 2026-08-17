@@ -8,13 +8,14 @@ import { api } from "@/src/lib/api";
 import { crash } from "@/src/utils/crash";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
-type Tab = "overview" | "sources" | "logs";
+type Tab = "overview" | "revenue" | "sources" | "logs";
 
 export default function Admin() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("overview");
   const [stats, setStats] = useState<any>(null);
+  const [revenue, setRevenue] = useState<any>(null);
   const [sources, setSources] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -25,12 +26,14 @@ export default function Admin() {
   const [msg, setMsg] = useState("");
 
   const loadAll = useCallback(async () => {
-    const [s, src, lg] = await Promise.all([
+    const [s, rev, src, lg] = await Promise.all([
       api<{ users: number }>("/admin/stats"),
+      api<any>("/admin/revenue"),
       api<{ sources: any[] }>("/admin/sources"),
       api<{ logs: any[] }>("/admin/logs"),
     ]);
     setStats(s);
+    setRevenue(rev);
     setSources(src.sources);
     setLogs(lg.logs);
   }, []);
@@ -83,7 +86,7 @@ export default function Admin() {
       </View>
 
       <View style={styles.tabs}>
-        {(["overview", "sources", "logs"] as Tab[]).map((t) => (
+        {(["overview", "revenue", "sources", "logs"] as Tab[]).map((t) => (
           <Pressable key={t} testID={`admin-tab-${t}`} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabActive]}>
             <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>{t[0].toUpperCase() + t.slice(1)}</Text>
           </Pressable>
@@ -107,6 +110,37 @@ export default function Admin() {
               <Button testID="admin-test-crash" title="Send Test Crash (Crashlytics)" onPress={() => crash.testCrash()} variant="secondary" style={{ marginTop: spacing.md }} />
               <Text style={styles.msg}>Forces a crash on a real build to verify Crashlytics — no effect on web/Expo Go.</Text>
               {msg ? <Text style={styles.msg}>{msg}</Text> : null}
+            </View>
+          )}
+
+          {tab === "revenue" && revenue && (
+            <View>
+              <View style={styles.mrrRow}>
+                <View style={styles.mrrCard} testID="admin-mrr">
+                  <Text style={styles.mrrLabel}>Estimated MRR</Text>
+                  <Text style={styles.mrrValue}>${revenue.mrr.toFixed(2)}</Text>
+                  <Text style={styles.mrrSub}>{revenue.currency} / month</Text>
+                </View>
+                <View style={styles.mrrCard} testID="admin-arr">
+                  <Text style={styles.mrrLabel}>Estimated ARR</Text>
+                  <Text style={styles.mrrValue}>${revenue.arr.toFixed(2)}</Text>
+                  <Text style={styles.mrrSub}>{revenue.currency} / year</Text>
+                </View>
+              </View>
+
+              <View style={styles.statsGrid}>
+                <Stat label="Active" value={revenue.subscribers.active} icon="check-circle" />
+                <Stat label="Trialing" value={revenue.subscribers.trialing} icon="clock" />
+                <Stat label="Cancelled" value={revenue.subscribers.cancelled} icon="x-circle" />
+                <Stat label="Monthly" value={revenue.plans.monthly} icon="calendar" />
+                <Stat label="Annual" value={revenue.plans.annual} icon="award" />
+                <Stat label="Total Users" value={revenue.subscribers.total_users} icon="users" />
+              </View>
+
+              {revenue.trial_pipeline_mrr > 0 ? (
+                <Text style={styles.msg}>Trial pipeline: ${revenue.trial_pipeline_mrr.toFixed(2)}/mo potential once trials convert.</Text>
+              ) : null}
+              <Text style={styles.msg}>{revenue.note}</Text>
             </View>
           )}
 
@@ -175,6 +209,11 @@ const styles = StyleSheet.create({
   tabTextActive: { color: colors.onSurfaceInverse },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   statsGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
+  mrrRow: { flexDirection: "row", gap: spacing.md, marginBottom: spacing.md },
+  mrrCard: { flex: 1, padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surfaceInverse, gap: spacing.xs },
+  mrrLabel: { fontSize: fontSize.sm, color: colors.onSurfaceInverse, opacity: 0.7, fontFamily: fonts.text },
+  mrrValue: { fontSize: fontSize["3xl"], fontWeight: "800", color: colors.onSurfaceInverse, fontFamily: fonts.display },
+  mrrSub: { fontSize: fontSize.sm, color: colors.onSurfaceInverse, opacity: 0.7, fontFamily: fonts.text },
   statCard: { width: "47%", padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },
   statValue: { fontSize: fontSize["2xl"], fontWeight: "800", color: colors.onSurface, fontFamily: fonts.display },
   statLabel: { fontSize: fontSize.sm, color: colors.muted, fontFamily: fonts.text },
