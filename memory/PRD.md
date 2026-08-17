@@ -104,3 +104,8 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 ## Admin Revenue Dashboard (Aug 2026)
 - Backend GET /api/admin/revenue (admin-only): active/trialing/cancelled counts, monthly/annual split (from subscription.base_plan), estimated MRR (active only, annual/12) + ARR, trial_pipeline_mrr, prices, total users. Uses DEFAULT_PRICING USD.
 - Frontend admin "Revenue" tab: two MRR/ARR hero cards + stat grid + trial pipeline + estimate note. Verified web e2e (MRR $7.98/ARR $95.76 with seeded data).
+
+## FIX: SoLoader libc++_shared.so startup crash (Aug 2026)
+- Crashlytics captured real crash: SoLoaderDSONotFoundError libc++_shared.so at New Architecture startup (DefaultNewArchitectureEntryPoint.load). Play-AAB split delivery + compressed jniLibs -> SoLoader cannot find lib on some devices (esp. x86_64 Play-review emulators). This also explains earlier "unresponsive app" rejection.
+- Fix: app.json expo-build-properties -> android.useLegacyPackaging=true. Verified via prebuild: gradle.properties has expo.useLegacyPackaging=true; app/build.gradle jniLibs.useLegacyPackaging=true; reactNativeArchitectures includes x86,x86_64. Managed workflow restored (android/ removed).
+- Native config; requires user redeploy + new build to validate on device/Play.
