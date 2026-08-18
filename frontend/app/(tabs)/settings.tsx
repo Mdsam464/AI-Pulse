@@ -6,12 +6,9 @@ import { useRouter, useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
-import * as StoreReview from "expo-store-review";
-import * as Linking from "expo-linking";
+import { openStoreListing } from "@/src/utils/reviewPrompt";
 import { showPrivacyOptions, privacyOptionsRequired } from "@/src/utils/ads";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
-
-const ANDROID_STORE_URL = "https://play.google.com/store/apps/details?id=com.aipulse.app";
 
 export default function Settings() {
   const insets = useSafeAreaInsets();
@@ -57,16 +54,8 @@ export default function Settings() {
     });
   };
 
-  const onRate = async () => {
-    try {
-      if (await StoreReview.hasAction()) {
-        await StoreReview.requestReview();
-        return;
-      }
-    } catch {
-      /* fall through to store link */
-    }
-    Linking.openURL(ANDROID_STORE_URL);
+  const onRate = () => {
+    openStoreListing();
   };
 
   const onDeleteAccount = () => {

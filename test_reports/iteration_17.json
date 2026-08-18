@@ -1,0 +1,32 @@
+{
+  "summary": "REGRESSION SMOKE — PASS. Verified the removal of expo-store-review and the refactored review/summary code paths (frontend/src/utils/reviewPrompt.ts, app/(tabs)/settings.tsx, app/article/[id].tsx) plus the new Android config plugin (plugins/withBillingActivityHardening.js) did not break the app. Native-scope changes (ProxyBillingActivity exported=false and the removal of Play Core in-app-review) are validated at build time only; this run is a JS/backend regression sweep. Backend: 25/25 pytest cases passed (auth login, articles list/detail, bookmarks CRUD, notifications prefs GET/PUT, subscription start-trial, summarize 3-free-then-402 paywall, admin stats/sources/logs). Frontend (mobile viewport 390x844 via EXPO_PUBLIC_BACKEND_URL): boot has no error boundary, reviewer login (review@aipulse.app) succeeds, all 5 tabs render (home-screen, search-screen, saved-screen, premium-screen, settings-screen), Settings shows the 'Rate AI Pulse' row with testID=settings-rate, tapping it invokes openStoreListing() (expo-linking) without crashing — settings-screen remains rendered and no error boundary appears, article detail loads with the AI Takeaway summary box rendered (cached summary shown for the reviewer/premium account, confirming the removal of recordPositiveMoment auto-prompt calls did not regress the summary flow). Zero console errors, zero pageerror events across the entire flow. Verified expo-store-review is fully removed from package.json (only historical comment remains in reviewPrompt.ts). expo-linking 8.0.12 is the sole dependency used by the new openStoreListing implementation.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/test_reports/iteration_17.json",
+    "/app/test_reports/pytest/iter17_regression.xml",
+    "/app/backend/tests/test_api.py"
+  ],
+  "action_items": [
+    "NONE — regression is green. The expo-store-review removal + withBillingActivityHardening plugin are safe to include in the next Android production build. Native crash mitigations for PlayCoreDialogWrapperActivity NPE and ProxyBillingActivity NPE cannot be validated on web — validate on a real Android build (or Play Console pre-launch report) after the next release."
+  ],
+  "critical_code_review_comments": [
+    "frontend/src/utils/reviewPrompt.ts (30 lines) is minimal and defensive: it uses expo-linking canOpenURL(market://) and falls back to the https Play Store listing; both branches are wrapped in try/catch so the button can never throw. Correct choice given the historical PlayCoreDialogWrapperActivity NPE.",
+    "settings.tsx onRate handler simply invokes openStoreListing() (fire-and-forget); no await needed since the function never throws. testID='settings-rate' is present and tappable. Good.",
+    "app/article/[id].tsx no longer references recordPositiveMoment/StoreReview — confirmed via grep. The AI summary flow (generateSummary → 402 → ad-choice modal → onWatchAd → /summary/reward) is intact.",
+    "plugins/withBillingActivityHardening.js correctly ensures xmlns:tools namespace, uses AndroidConfig.Manifest.getMainApplicationOrThrow, and sets exported=false + tools:node=merge + tools:replace on ProxyBillingActivity. Idempotent (finds-or-creates the activity entry). This is native-only and cannot be validated in web preview, but the plugin is well-formed.",
+    "Informational (pre-existing, unrelated to this iteration): Metro logs show expo@54.0.35 vs expected 54.0.36 and iosAppId missing warning for react-native-google-mobile-ads — both non-blocking, carried over from iterations 14–16."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (25/25 pytest)", "frontend": "100% (boot, auth, 5 tabs, Rate button tap, article detail with AI summary — 0 console errors, 0 pageerror)"},
+  "seed_data_creation": "Used seeded reviewer account (review@aipulse.app / Review2026!) from /app/memory/test_credentials.md. Backend pytest suite uses seeded admin (admin@aidaily.com) and creates ephemeral testuser@aidaily.com + fresh_user_* accounts.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Native-only Android crash mitigations (expo-store-review removal + ProxyBillingActivity exported=false via config plugin) — do NOT attempt to reproduce the Firebase Crashlytics NPEs in web preview; they only manifest on real Android builds launched by Play Console pre-launch robots. Auth flow reminder: /auth defaults to Sign Up mode on web; always tap [data-testid=auth-toggle-mode] before submitting credentials. TextInput testIDs are auth-email-input / auth-password-input. Bottom tabs are best navigated by direct route (/, /search, /saved, /premium, /settings). The reviewer account is Premium, so /summarize returns a cached ai_summary immediately without the 402 paywall path — to exercise the ad-choice modal use testuser@aidaily.com after burning its 3 free summaries.",
+  "rca_of_issue": "N/A — no bug. Regression sweep for expo-store-review removal + Play Billing manifest hardening. All JS-visible flows verified clean; native manifest changes are outside the scope of web preview verification."
+}
