@@ -7,6 +7,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { api } from "@/src/lib/api";
 import { analytics, Events } from "@/src/utils/analytics";
+import { recordPositiveMoment } from "@/src/utils/reviewPrompt";
 import { adsAvailable, showRewardedAd } from "@/src/utils/rewardedAd";
 import SmartUpsellModal from "@/src/components/SmartUpsellModal";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
@@ -32,6 +33,7 @@ export default function ArticleDetail() {
         setArticle(res.article);
         setBookmarked(res.article.bookmarked);
         setAiSummary(res.article.ai_summary || null);
+        recordPositiveMoment(); // reading an article is a positive moment
         analytics.track(Events.ARTICLE_VIEWED, { article_id: id, category: res.article.category, source: res.article.source_name });
       } finally {
         setLoading(false);
@@ -63,6 +65,7 @@ export default function ArticleDetail() {
     try {
       const res = await api<{ ai_summary: string }>(`/articles/${id}/summarize`, { method: "POST" });
       setAiSummary(res.ai_summary);
+      recordPositiveMoment(); // generating an AI summary is a strong positive moment
       analytics.track(Events.AI_SUMMARY_GENERATED, { article_id: id });
     } catch (e: any) {
       if (e?.status === 402) {

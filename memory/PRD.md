@@ -116,3 +116,9 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - Fix 2 (billing): Added Expo config plugin frontend/plugins/withBillingActivityHardening.js (added to app.json plugins) that marks com.android.billingclient.api.ProxyBillingActivity android:exported=false via manifest merger (tools:node=merge + tools:replace). Blocks external/robot launches; in-app BillingClient launches (same-process) still work.
 - Verified: prebuild manifest shows <activity ProxyBillingActivity exported=false tools:node=merge tools:replace> with xmlns:tools present; no PlayCoreDialogWrapperActivity declared. android/ removed (managed workflow restored). Lint clean. testing_agent iteration_17: 25/25 backend pass, all tabs/article/summary/rate flows regress-clean, 0 console errors.
 - NATIVE-scope: requires user redeploy + fresh Android build; validate on device / Play Console pre-launch report + Crashlytics.
+
+## In-App Rating Prompt (Aug 2026)
+- Replaced the removed native in-app review with a custom cross-platform 2-step prompt (src/components/RatingPromptModal.tsx). Step 1 "Enjoying AI Pulse?" Yes/Not really. Yes -> "Rate on Play Store" (openStoreListing deep-link, marks done). Not really -> "Send Feedback" -> routes to /contact (marks done, avoids bad reviews).
+- Gating in src/utils/reviewPrompt.ts: recordPositiveMoment() counts article reads + AI summaries; shouldShowRatingPrompt() true after 3 moments, not done, not snoozed. "Maybe later" snoozes 3 days (snoozeRatingPrompt); rate/feedback mark done permanently. Web returns false (nothing to rate).
+- Wired into feed (app/(tabs)/index.tsx) via useFocusEffect with 1.2s delay so it doesn't fight initial load. Analytics events added (RATING_PROMPT_SHOWN/POSITIVE/NEGATIVE/STORE_OPENED/FEEDBACK_TAPPED/DISMISSED).
+- Visually verified both steps render (forced-visible screenshots, then reverted to useState(false)). Lint clean. Native store deep-link opens on real device only.

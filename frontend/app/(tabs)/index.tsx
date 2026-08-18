@@ -9,9 +9,11 @@ import ArticleRow, { Article } from "@/src/components/ArticleRow";
 import CategoryChips from "@/src/components/CategoryChips";
 import DigestCard from "@/src/components/DigestCard";
 import AdBanner from "@/src/components/AdBanner";
+import RatingPromptModal from "@/src/components/RatingPromptModal";
 import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
 import { analytics, Events } from "@/src/utils/analytics";
+import { shouldShowRatingPrompt } from "@/src/utils/reviewPrompt";
 import { colors, spacing, fontSize, fonts, radius, CATEGORIES } from "@/src/theme";
 
 export default function Home() {
@@ -24,6 +26,7 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [showRating, setShowRating] = useState(false);
 
   const load = useCallback(async (cat: string) => {
     const [list, feat] = await Promise.all([
@@ -47,6 +50,20 @@ export default function Home() {
         active = false;
       };
     }, [category, load])
+  );
+
+  // After enough positive moments, gently invite the user to rate the app.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      const t = setTimeout(async () => {
+        if (active && (await shouldShowRatingPrompt())) setShowRating(true);
+      }, 1200);
+      return () => {
+        active = false;
+        clearTimeout(t);
+      };
+    }, [])
   );
 
   const onRefresh = async () => {
@@ -121,6 +138,7 @@ export default function Home() {
           contentContainerStyle={{ paddingBottom: spacing["2xl"] }}
         />
       )}
+      <RatingPromptModal visible={showRating} onClose={() => setShowRating(false)} />
     </View>
   );
 }

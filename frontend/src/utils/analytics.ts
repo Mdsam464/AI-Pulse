@@ -122,4 +122,10 @@ export const Events = {
   UPSELL_SHOWN: "Upsell Shown",
   UPSELL_ACCEPTED: "Upsell Accepted",
   UPSELL_DISMISSED: "Upsell Dismissed",
+  RATING_PROMPT_SHOWN: "Rating Prompt Shown",
+  RATING_POSITIVE: "Rating Positive",
+  RATING_NEGATIVE: "Rating Negative",
+  RATING_STORE_OPENED: "Rating Store Opened",
+  RATING_FEEDBACK_TAPPED: "Rating Feedback Tapped",
+  RATING_DISMISSED: "Rating Dismissed",
 } as const;
