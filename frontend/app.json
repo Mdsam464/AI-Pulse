@@ -10,11 +10,13 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.aipulseus.app"
+      "bundleIdentifier": "com.aipulseus.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.aipulse.app",
-      "googleServicesFile": "./google-services.json",
       "permissions": [
         "com.google.android.gms.permission.AD_ID"
       ],
@@ -49,15 +51,13 @@
         }
       ],
       "@react-native-google-signin/google-signin",
-      "@react-native-firebase/app",
-      "@react-native-firebase/analytics",
       [
         "react-native-google-mobile-ads",
         {
-          "androidAppId": "ca-app-pub-6740674974745080~3317727191"
+          "androidAppId": "ca-app-pub-6740674974745080~3317727191",
+          "iosAppId": "ca-app-pub-3940256099942544~1458002511"
         }
       ],
-      "@react-native-firebase/crashlytics",
       "./plugins/withBillingActivityHardening"
     ],
     "experiments": {

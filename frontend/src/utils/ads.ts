@@ -13,7 +13,8 @@ try {
 let initPromise: Promise<void> | null = null;
 
 export function adsAvailable(): boolean {
-  return Platform.OS !== "web" && !!mod;
+  // AdMob is enabled on Android only. iOS ships without ads for now.
+  return Platform.OS === "android" && !!mod;
 }
 
 export function getAdsModule(): any {

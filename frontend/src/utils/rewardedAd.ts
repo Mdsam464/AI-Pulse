@@ -6,7 +6,8 @@ import { initAds, getAdsModule } from "@/src/utils/ads";
 const REWARDED_UNIT = process.env.EXPO_PUBLIC_ADMOB_REWARDED_ID || "";
 
 export function adsAvailable(): boolean {
-  return Platform.OS !== "web" && !!getAdsModule();
+  // AdMob is enabled on Android only. iOS ships without ads for now.
+  return Platform.OS === "android" && !!getAdsModule();
 }
 
 /**

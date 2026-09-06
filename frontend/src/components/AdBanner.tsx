@@ -22,7 +22,7 @@ export default function AdBanner() {
     };
   }, []);
 
-  if (Platform.OS === "web" || !ads || !ready) return null;
+  if (Platform.OS !== "android" || !ads || !ready) return null;
 
   const { BannerAd, BannerAdSize, TestIds } = ads;
   const unitId = __DEV__ || !BANNER_ID ? TestIds.BANNER : BANNER_ID;
