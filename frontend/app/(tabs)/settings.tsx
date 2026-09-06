@@ -103,7 +103,7 @@ export default function Settings() {
         ) : null}
       </View>
 
-      {!user?.is_premium && Platform.OS === "android" ? (
+      {!user?.is_premium && Platform.OS !== "web" ? (
         <Pressable testID="settings-upgrade" onPress={() => router.push("/paywall")} style={styles.upsell}>
           <Feather name="star" size={20} color={colors.onBrandPrimary} />
           <View style={{ flex: 1 }}>

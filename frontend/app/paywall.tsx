@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import GooglePlaySubscribe from "@/src/components/GooglePlaySubscribe";
+import AppStoreSubscribe from "@/src/components/AppStoreSubscribe";
 import { analytics, Events } from "@/src/utils/analytics";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
@@ -50,8 +51,10 @@ export default function Paywall() {
         <View style={{ marginTop: spacing.xl }}>
           {Platform.OS === "android" ? (
             <GooglePlaySubscribe onSuccess={() => router.back()} />
+          ) : Platform.OS === "ios" ? (
+            <AppStoreSubscribe onSuccess={() => router.back()} />
           ) : (
-            <Text style={styles.fine}>Premium subscriptions are available in the Android app.</Text>
+            <Text style={styles.fine}>Premium subscriptions are available in the mobile app.</Text>
           )}
         </View>
       </View>

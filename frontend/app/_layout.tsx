@@ -7,12 +7,20 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { useIconFonts } from "@/src/hooks/use-icon-fonts";
 import { AuthProvider } from "@/src/context/AuthContext";
+import { initializeRevenueCat, SubscriptionProvider } from "@/src/lib/revenuecat";
 import AppErrorBoundary from "@/src/components/AppErrorBoundary";
 import { analytics, Events } from "@/src/utils/analytics";
 import { crash } from "@/src/utils/crash";
 
 LogBox.ignoreAllLogs(true);
 SplashScreen.preventAutoHideAsync();
+
+// Configure RevenueCat once per launch (iOS only; no-op elsewhere).
+try {
+  initializeRevenueCat();
+} catch (e) {
+  console.warn("RevenueCat unavailable:", e);
+}
 
 export default function RootLayout() {
   const [loaded, error] = useIconFonts();
@@ -51,17 +59,19 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <AppErrorBoundary>
           <AuthProvider>
-            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "#FDFDFB" } }}>
-              <Stack.Screen name="index" />
-              <Stack.Screen name="welcome" />
-              <Stack.Screen name="auth" />
-              <Stack.Screen name="onboarding" />
-              <Stack.Screen name="(tabs)" />
-              <Stack.Screen name="article/[id]" />
-              <Stack.Screen name="paywall" options={{ presentation: "modal" }} />
-              <Stack.Screen name="admin/index" />
-              <Stack.Screen name="contact" />
-            </Stack>
+            <SubscriptionProvider>
+              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "#FDFDFB" } }}>
+                <Stack.Screen name="index" />
+                <Stack.Screen name="welcome" />
+                <Stack.Screen name="auth" />
+                <Stack.Screen name="onboarding" />
+                <Stack.Screen name="(tabs)" />
+                <Stack.Screen name="article/[id]" />
+                <Stack.Screen name="paywall" options={{ presentation: "modal" }} />
+                <Stack.Screen name="admin/index" />
+                <Stack.Screen name="contact" />
+              </Stack>
+            </SubscriptionProvider>
           </AuthProvider>
         </AppErrorBoundary>
       </SafeAreaProvider>

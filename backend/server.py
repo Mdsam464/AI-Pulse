@@ -707,6 +707,15 @@ class GoogleVerifyBody(BaseModel):
     purchaseToken: str
 
 
+class AppleActivateBody(BaseModel):
+    # iOS premium truth lives in the RevenueCat SDK; the client mirrors the active
+    # "pro" entitlement here so server-enforced features unlock.
+    product_id: Optional[str] = None
+    plan: Optional[str] = None          # "monthly" | "annual"
+    expires_at: Optional[str] = None    # ISO expiry from the RevenueCat entitlement
+    active: bool = True
+
+
 def load_play_sa_info():
     """Load the Google Play service-account credentials from env JSON or a key file."""
     import json as _json
@@ -779,6 +788,39 @@ async def verify_google_purchase(body: GoogleVerifyBody, user: dict = Depends(cu
     )
     updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
     return {"ok": True, "is_premium": is_premium_active(updated), "expires_at": expiry, "base_plan": base_plan}
+
+
+@api_router.post("/subscription/apple/activate")
+async def activate_apple(body: AppleActivateBody, user: dict = Depends(current_user)):
+    """Mirror the iOS RevenueCat 'pro' entitlement to the backend so server-enforced
+    features (the AI summary limit, premium gating) respect an active App Store sub."""
+    if not body.active:
+        sub = user.get("subscription") or {}
+        # Only downgrade subs we granted from the App Store; never clobber Play/trial.
+        if sub.get("source") == "app_store":
+            await db.users.update_one(
+                {"user_id": user["user_id"]},
+                {"$set": {"subscription": {"status": "expired", "source": "app_store"}}},
+            )
+        updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+        return {"ok": True, "is_premium": is_premium_active(updated)}
+
+    expiry = body.expires_at
+    if not expiry:
+        days = 366 if (body.plan == "annual") else 31
+        expiry = (now_utc() + timedelta(days=days)).isoformat()
+    new_sub = {
+        "status": "active",
+        "plan": "premium",
+        "base_plan": body.plan or "premium",
+        "source": "app_store",
+        "product_id": body.product_id,
+        "expires_at": expiry,
+        "trial": False,
+    }
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"subscription": new_sub}})
+    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return {"ok": True, "is_premium": is_premium_active(updated), "expires_at": expiry}
 
 
 @api_router.post("/webhooks/google-play/rtdn")
