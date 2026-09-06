@@ -122,3 +122,8 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - Gating in src/utils/reviewPrompt.ts: recordPositiveMoment() counts article reads + AI summaries; shouldShowRatingPrompt() true after 3 moments, not done, not snoozed. "Maybe later" snoozes 3 days (snoozeRatingPrompt); rate/feedback mark done permanently. Web returns false (nothing to rate).
 - Wired into feed (app/(tabs)/index.tsx) via useFocusEffect with 1.2s delay so it doesn't fight initial load. Analytics events added (RATING_PROMPT_SHOWN/POSITIVE/NEGATIVE/STORE_OPENED/FEEDBACK_TAPPED/DISMISSED).
 - Visually verified both steps render (forced-visible screenshots, then reverted to useState(false)). Lint clean. Native store deep-link opens on real device only.
+
+## Branding: replaced Emergent placeholder icon/splash (Aug 2026)
+- User reported the default "Start building apps on emergent" splash + Emergent "e" app icon. Generated a custom AI Pulse brand mark via Gemini image gen (nano banana, gemini-3.1-flash-image-preview, EMERGENT_LLM_KEY): a rust/terracotta (#A3432A/#C1634B) glowing pulse-waveform + neural-signal node on charcoal (#1C1917). User approved the concept.
+- Processed with PIL into full-bleed dark assets (cropped baked rounded-corners/white margins): assets/images/icon.png (1024), favicon.png (512), splash-image.png (1024), adaptive-icon.png (art at 80% safe-zone on #1C1917). app.json: splash backgroundColor + adaptiveIcon backgroundColor set to #1C1917 for seamless look.
+- Icon/splash are baked at build time — requires redeploy + fresh Android build to appear on device; not visible in Expo Go until rebuilt.
