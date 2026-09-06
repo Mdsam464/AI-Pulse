@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import * as AppleAuthentication from "expo-apple-authentication";
 import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -23,7 +24,7 @@ const GOOGLE_LOGO =
 export default function Auth() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { login, register, googleLogin } = useAuth();
+  const { login, register, googleLogin, appleLogin } = useAuth();
   const [mode, setMode] = useState<"login" | "signup">("signup");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -31,6 +32,15 @@ export default function Auth() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState("");
+  const [appleAvailable, setAppleAvailable] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === "ios") {
+      AppleAuthentication.isAvailableAsync()
+        .then(setAppleAvailable)
+        .catch(() => setAppleAvailable(false));
+    }
+  }, []);
 
   const submit = async () => {
     setError("");
@@ -66,8 +76,14 @@ export default function Auth() {
     }
   };
 
-  const onApple = () => {
-    setError("Apple Sign-In requires a native build and is unavailable in preview.");
+  const onApple = async () => {
+    setError("");
+    try {
+      const ok = await appleLogin();
+      if (ok) router.replace("/");
+    } catch (e: any) {
+      setError(e?.detail || "Apple sign-in failed.");
+    }
   };
 
   return (
@@ -111,10 +127,16 @@ export default function Auth() {
             <Text style={styles.socialText}>{googleLoading ? "Connecting…" : "Continue with Google"}</Text>
           </Pressable>
 
-          <Pressable testID="auth-apple" onPress={onApple} style={({ pressed }) => [styles.social, { backgroundColor: colors.surfaceInverse, borderColor: colors.surfaceInverse }, pressed && { opacity: 0.7 }]}>
-            <Feather name="smartphone" size={18} color={colors.onSurfaceInverse} />
-            <Text style={[styles.socialText, { color: colors.onSurfaceInverse, marginLeft: spacing.sm }]}>Continue with Apple</Text>
-          </Pressable>
+          {Platform.OS === "ios" && appleAvailable && (
+            <AppleAuthentication.AppleAuthenticationButton
+              testID="auth-apple"
+              buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+              buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+              cornerRadius={27}
+              style={styles.appleButton}
+              onPress={onApple}
+            />
+          )}
         </View>
 
         <Pressable testID="auth-toggle-mode" onPress={() => { setMode(mode === "signup" ? "login" : "signup"); setError(""); }} style={styles.toggle}>
@@ -163,6 +185,7 @@ const styles = StyleSheet.create({
   },
   socialIcon: { width: 20, height: 20, marginRight: spacing.sm },
   socialText: { fontSize: fontSize.lg, fontWeight: "600", color: colors.onSurface, fontFamily: fonts.text },
+  appleButton: { height: 54, width: "100%", marginBottom: spacing.md },
   toggle: { marginTop: spacing.lg, alignItems: "center" },
   toggleText: { fontSize: fontSize.base, color: colors.onSurfaceSecondary, fontFamily: fonts.text },
 });

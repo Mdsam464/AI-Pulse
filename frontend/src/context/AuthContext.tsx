@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { Platform } from "react-native";
+import * as AppleAuthentication from "expo-apple-authentication";
 import {
   GoogleSignin,
   isSuccessResponse,
@@ -31,6 +32,7 @@ type AuthCtx = {
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, name?: string) => Promise<void>;
   googleLogin: () => Promise<boolean>;
+  appleLogin: () => Promise<boolean>;
   logout: () => Promise<void>;
   deleteAccount: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -164,8 +166,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const logout = async () => {
+  const appleLogin = async (): Promise<boolean> => {
+    if (Platform.OS !== "ios") {
+      throw { detail: "Apple sign-in is available on iOS only." };
+    }
     try {
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+      const identityToken = credential.identityToken;
+      if (!identityToken) {
+        throw { detail: "No Apple identity token returned." };
+      }
+      // Name/email are only provided on the first sign-in — forward them so the
+      // backend can persist them (they'll be null on subsequent logins).
+      const fn = credential.fullName;
+      const name =
+        fn && (fn.givenName || fn.familyName)
+          ? [fn.givenName, fn.familyName].filter(Boolean).join(" ")
+          : undefined;
+      const res = await api<{ token: string; user: User }>("/auth/apple", {
+        method: "POST",
+        auth: false,
+        body: { identity_token: identityToken, name, email: credential.email || undefined },
+      });
+      await setToken(res.token);
+      setUser(res.user);
+      analytics.identify(res.user.id);
+      crash.setUserId(res.user.id);
+      analytics.setUser({ $email: res.user.email, $name: res.user.name });
+      analytics.track(Events.LOGIN, { method: "apple" });
+      return true;
+    } catch (e: any) {
+      if (e?.code === "ERR_REQUEST_CANCELED") return false; // user cancelled
+      if (e?.detail) throw e;
+      throw { detail: `Apple sign-in failed: ${e?.message || "unknown error"}` };
+    }
+  };
+
+  const logout = async () => {    try {
       await api("/auth/logout", { method: "POST" });
     } catch {
       /* ignore */
@@ -199,7 +241,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <Context.Provider value={{ user, loading, login, register, googleLogin, logout, deleteAccount, refresh, setUser }}>
+    <Context.Provider value={{ user, loading, login, register, googleLogin, appleLogin, logout, deleteAccount, refresh, setUser }}>
       {children}
     </Context.Provider>
   );

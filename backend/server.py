@@ -31,6 +31,20 @@ JWT_SECRET = os.environ['JWT_SECRET']
 EMERGENT_LLM_KEY = os.environ['EMERGENT_LLM_KEY']
 GOOGLE_WEB_CLIENT_ID = os.environ.get('GOOGLE_WEB_CLIENT_ID', '')
 
+# Sign in with Apple — audiences must include the iOS bundle id and, for Expo Go
+# builds, host.exp.Exponent. Tokens are verified against Apple's public JWKS.
+APPLE_AUDIENCES = [a.strip() for a in os.environ.get('APPLE_AUDIENCES', '').split(',') if a.strip()]
+APPLE_ISSUER = "https://appleid.apple.com"
+_apple_jwks_client = None
+
+
+def _get_apple_jwks_client():
+    global _apple_jwks_client
+    if _apple_jwks_client is None:
+        from jwt import PyJWKClient
+        _apple_jwks_client = PyJWKClient("https://appleid.apple.com/auth/keys")
+    return _apple_jwks_client
+
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("aidaily")
 
@@ -153,6 +167,13 @@ class GoogleBody(BaseModel):
     id_token: str
 
 
+class AppleBody(BaseModel):
+    identity_token: str
+    # Apple returns name/email only on the FIRST sign-in, forwarded from the client.
+    name: Optional[str] = None
+    email: Optional[str] = None
+
+
 class OnboardingBody(BaseModel):
     user_type: str
     content_types: List[str] = []
@@ -255,6 +276,70 @@ async def google_auth(body: GoogleBody):
         await db.users.insert_one(user)
     elif not user.get("google_sub"):
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"google_sub": google_sub}})
+    return {"token": make_token(user["user_id"]), "user": public_user(user)}
+
+
+@api_router.post("/auth/apple")
+async def apple_auth(body: AppleBody):
+    if not APPLE_AUDIENCES:
+        raise HTTPException(status_code=503, detail="Apple login is not configured on the server yet.")
+    try:
+        def _verify():
+            signing_key = _get_apple_jwks_client().get_signing_key_from_jwt(body.identity_token)
+            return jwt.decode(
+                body.identity_token,
+                signing_key.key,
+                algorithms=["RS256"],
+                audience=APPLE_AUDIENCES,
+                issuer=APPLE_ISSUER,
+            )
+        claims = await asyncio.to_thread(_verify)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Apple token verification failed: {e}")
+        raise HTTPException(status_code=401, detail="Invalid Apple token")
+
+    apple_sub = claims.get("sub")
+    if not apple_sub:
+        raise HTTPException(status_code=401, detail="No Apple user id")
+    # Email is in the token on first sign-in; the client also forwards it as a fallback.
+    email = ((claims.get("email") or body.email or "").lower()) or None
+
+    user = await db.users.find_one({"apple_sub": apple_sub}, {"_id": 0})
+    if not user and email:
+        # Link Apple to an existing email account (e.g. previously signed up by email/Google).
+        user = await db.users.find_one({"email": email}, {"_id": 0})
+
+    if not user:
+        uid = new_id("user")
+        user = {
+            "user_id": uid,
+            "email": email,
+            "name": body.name or (email.split("@")[0] if email else "Apple User"),
+            "password": None,
+            "picture": None,
+            "apple_sub": apple_sub,
+            "is_admin": False,
+            "onboarding_completed": False,
+            "onboarding": None,
+            "subscription": {"status": "none"},
+            "summary_count": 0,
+            "created_at": now_utc().isoformat(),
+        }
+        await db.users.insert_one(user)
+    else:
+        # Never overwrite existing values with nulls; only fill what's missing.
+        updates = {}
+        if not user.get("apple_sub"):
+            updates["apple_sub"] = apple_sub
+        if not user.get("email") and email:
+            updates["email"] = email
+        if (not user.get("name") or user.get("name") == "Apple User") and body.name:
+            updates["name"] = body.name
+        if updates:
+            await db.users.update_one({"user_id": user["user_id"]}, {"$set": updates})
+            user.update(updates)
     return {"token": make_token(user["user_id"]), "user": public_user(user)}
 
 
