@@ -55,8 +55,7 @@
       [
         "react-native-google-mobile-ads",
         {
-          "androidAppId": "ca-app-pub-6740674974745080~3317727191",
-          "iosAppId": "ca-app-pub-3940256099942544~1458002511"
+          "androidAppId": "ca-app-pub-6740674974745080~3317727191"
         }
       ],
       "./plugins/withBillingActivityHardening"
