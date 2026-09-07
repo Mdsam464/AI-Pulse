@@ -103,7 +103,7 @@ export default function Home() {
   return (
     <View style={[styles.container, { paddingTop: insets.top }]} testID="home-screen">
       <View style={styles.topbar}>
-        <Text style={styles.logo}>AI Daily</Text>
+        <Text style={styles.logo}>AI Pulse</Text>
         {user?.is_premium ? (
           <View style={styles.proBadge}>
             <Feather name="star" size={11} color={colors.onBrandPrimary} />

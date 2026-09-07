@@ -48,7 +48,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (Platform.OS !== "web") {
-      GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID });
+      GoogleSignin.configure({
+        webClientId: GOOGLE_WEB_CLIENT_ID,
+        iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
+      });
     }
   }, []);
 
@@ -191,7 +194,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api<{ token: string; user: User }>("/auth/apple", {
         method: "POST",
         auth: false,
-        body: { identity_token: identityToken, name, email: credential.email || undefined },
+        body: {
+          identity_token: identityToken,
+          authorization_code: credential.authorizationCode || undefined,
+          name,
+          email: credential.email || undefined,
+        },
       });
       await setToken(res.token);
       setUser(res.user);

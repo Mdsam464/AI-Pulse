@@ -122,10 +122,12 @@ export default function Auth() {
             <View style={styles.line} />
           </View>
 
-          <Pressable testID="auth-google" onPress={onGoogle} style={({ pressed }) => [styles.social, pressed && { opacity: 0.7 }]}>
-            <Image source={{ uri: GOOGLE_LOGO }} style={styles.socialIcon} contentFit="contain" />
-            <Text style={styles.socialText}>{googleLoading ? "Connecting…" : "Continue with Google"}</Text>
-          </Pressable>
+          {(Platform.OS !== "ios" || !!process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID) && (
+            <Pressable testID="auth-google" onPress={onGoogle} style={({ pressed }) => [styles.social, pressed && { opacity: 0.7 }]}>
+              <Image source={{ uri: GOOGLE_LOGO }} style={styles.socialIcon} contentFit="contain" />
+              <Text style={styles.socialText}>{googleLoading ? "Connecting…" : "Continue with Google"}</Text>
+            </Pressable>
+          )}
 
           {Platform.OS === "ios" && appleAvailable && (
             <AppleAuthentication.AppleAuthenticationButton

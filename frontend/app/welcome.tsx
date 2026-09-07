@@ -25,7 +25,7 @@ export default function Welcome() {
           style={StyleSheet.absoluteFill}
         />
         <View style={[styles.content, { paddingBottom: insets.bottom + spacing.xl, paddingTop: insets.top + spacing.lg }]}>
-          <Text style={styles.kicker}>AI DAILY</Text>
+          <Text style={styles.kicker}>AI PULSE</Text>
           <View style={{ flex: 1 }} />
           <Text style={styles.headline}>The world of AI,{"\n"}distilled for you.</Text>
           <Text style={styles.sub}>

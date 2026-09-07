@@ -127,3 +127,21 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - User reported the default "Start building apps on emergent" splash + Emergent "e" app icon. Generated a custom AI Pulse brand mark via Gemini image gen (nano banana, gemini-3.1-flash-image-preview, EMERGENT_LLM_KEY): a rust/terracotta (#A3432A/#C1634B) glowing pulse-waveform + neural-signal node on charcoal (#1C1917). User approved the concept.
 - Processed with PIL into full-bleed dark assets (cropped baked rounded-corners/white margins): assets/images/icon.png (1024), favicon.png (512), splash-image.png (1024), adaptive-icon.png (art at 80% safe-zone on #1C1917). app.json: splash backgroundColor + adaptiveIcon backgroundColor set to #1C1917 for seamless look.
 - Icon/splash are baked at build time — requires redeploy + fresh Android build to appear on device; not visible in Expo Go until rebuilt.
+
+## App Store Readiness Work (2026-06)
+- Removed Firebase entirely (iOS prebuild blocker); iOS uses Apple App Store Connect analytics. Web keeps Mixpanel.
+- AdMob disabled on iOS (crash-safe via Google sample GADApplicationIdentifier); Android ads unchanged.
+- Expo bumped to 54.0.37 / expo-constants 18.0.14; expo-doctor 18/18.
+- Added Sign in with Apple: native button (auth.tsx), backend /api/auth/apple (JWKS RS256 verify), mirrors /auth/google JWT flow.
+- Apple IAP via Emergent-managed RevenueCat (iOS only; Android keeps expo-iap). Products $rc_monthly $3.99/P1M, $rc_annual $19.99/P1Y, 7-day trial. Entitlement "pro". Client-gated + mirrored to backend via /api/subscription/apple/activate so server-enforced summary limit unlocks. See /app/memory/revenuecat.md.
+- Rebrand: visible "AI Daily" -> "AI Pulse" (welcome, feed, settings, premium).
+- Apple token revocation on account deletion implemented (dormant until backend .env Apple keys set: APPLE_TEAM_ID/APPLE_KEY_ID/APPLE_CLIENT_ID/APPLE_PRIVATE_KEY_PATH). Sign-in now sends authorization_code; backend exchanges for refresh_token; DELETE /auth/account revokes best-effort.
+- Google Sign-In gated to hide on iOS until EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID is set.
+- Privacy Policy in-app link (settings) shown when EXPO_PUBLIC_PRIVACY_POLICY_URL is set.
+
+### Still needed before App Store submit (user/console side)
+- Production backend URL in shipped build (not preview host).
+- Paste Privacy Policy URL (set EXPO_PUBLIC_PRIVACY_POLICY_URL) + set it in App Store Connect.
+- Provide Apple SIWA key (.p8 + Team/Key/Client IDs) to activate revocation.
+- Provide iOS Google client ID (or keep Google hidden on iOS).
+- App Store Connect: demo account, App Privacy labels, upload ASC IAP key + create matching products, privacy manifest verification, device/TestFlight testing.

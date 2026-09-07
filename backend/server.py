@@ -45,6 +45,64 @@ def _get_apple_jwks_client():
         _apple_jwks_client = PyJWKClient("https://appleid.apple.com/auth/keys")
     return _apple_jwks_client
 
+
+# --- Sign in with Apple token revocation (required by Apple on account deletion) ---
+APPLE_TEAM_ID = os.environ.get('APPLE_TEAM_ID', '')
+APPLE_KEY_ID = os.environ.get('APPLE_KEY_ID', '')
+APPLE_REVOKE_CLIENT_ID = os.environ.get('APPLE_CLIENT_ID', 'com.aipulseus.app')
+
+
+def _apple_private_key() -> str:
+    inline = os.environ.get('APPLE_PRIVATE_KEY', '')
+    if inline.strip():
+        return inline.replace('\\n', '\n')
+    path = os.environ.get('APPLE_PRIVATE_KEY_PATH', '')
+    if path and os.path.exists(path):
+        with open(path) as f:
+            return f.read()
+    return ''
+
+
+def apple_revocation_configured() -> bool:
+    return bool(APPLE_TEAM_ID and APPLE_KEY_ID and _apple_private_key())
+
+
+def _apple_client_secret() -> str:
+    iat = int(now_utc().timestamp())
+    payload = {
+        "iss": APPLE_TEAM_ID,
+        "iat": iat,
+        "exp": iat + 180 * 24 * 3600,  # <= Apple's 6-month max
+        "aud": "https://appleid.apple.com",
+        "sub": APPLE_REVOKE_CLIENT_ID,
+    }
+    return jwt.encode(payload, _apple_private_key(), algorithm="ES256", headers={"kid": APPLE_KEY_ID, "typ": "JWT"})
+
+
+async def apple_exchange_code(code: str) -> dict:
+    form = {
+        "client_id": APPLE_REVOKE_CLIENT_ID,
+        "client_secret": _apple_client_secret(),
+        "code": code,
+        "grant_type": "authorization_code",
+    }
+    async with httpx.AsyncClient(timeout=15) as c:
+        r = await c.post("https://appleid.apple.com/auth/token", data=form)
+    r.raise_for_status()
+    return r.json()
+
+
+async def apple_revoke(token: str, token_type: str = "refresh_token") -> None:
+    form = {
+        "client_id": APPLE_REVOKE_CLIENT_ID,
+        "client_secret": _apple_client_secret(),
+        "token": token,
+        "token_type_hint": token_type,
+    }
+    async with httpx.AsyncClient(timeout=15) as c:
+        r = await c.post("https://appleid.apple.com/auth/revoke", data=form)
+    r.raise_for_status()  # 200 = revoked (or already invalid)
+
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("aidaily")
 
@@ -172,6 +230,8 @@ class AppleBody(BaseModel):
     # Apple returns name/email only on the FIRST sign-in, forwarded from the client.
     name: Optional[str] = None
     email: Optional[str] = None
+    # Single-use auth code — exchanged for a refresh token to enable revocation on delete.
+    authorization_code: Optional[str] = None
 
 
 class OnboardingBody(BaseModel):
@@ -340,6 +400,18 @@ async def apple_auth(body: AppleBody):
         if updates:
             await db.users.update_one({"user_id": user["user_id"]}, {"$set": updates})
             user.update(updates)
+
+    # Exchange the one-time auth code for a refresh token so we can revoke Apple
+    # access on account deletion (Apple 5.1.1(v)). No-op until Apple keys are set.
+    if body.authorization_code and apple_revocation_configured():
+        try:
+            tokens = await apple_exchange_code(body.authorization_code)
+            rt = tokens.get("refresh_token")
+            if rt:
+                await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"apple_refresh_token": rt}})
+        except Exception as e:
+            logger.error(f"Apple code exchange failed: {e}")
+
     return {"token": make_token(user["user_id"]), "user": public_user(user)}
 
 
@@ -357,6 +429,14 @@ async def logout(user: dict = Depends(current_user)):
 async def delete_account(user: dict = Depends(current_user)):
     """Permanently delete the signed-in user's account and all associated data."""
     uid = user["user_id"]
+    # Revoke Apple authorization on deletion (Apple 5.1.1(v)). Best-effort so an
+    # Apple outage never dead-ends account deletion; no-op until keys are set.
+    rt = user.get("apple_refresh_token")
+    if rt and apple_revocation_configured():
+        try:
+            await apple_revoke(rt)
+        except Exception as e:
+            logger.error(f"Apple token revoke failed: {e}")
     await db.bookmarks.delete_many({"user_id": uid})
     await db.notification_preferences.delete_many({"user_id": uid})
     await db.subscriptions.delete_many({"user_id": uid})

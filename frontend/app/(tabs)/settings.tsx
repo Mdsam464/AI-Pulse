@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Switch, Pressable, Platform, Alert } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Switch, Pressable, Platform, Alert, Linking } from "react-native";
 import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
@@ -153,6 +153,13 @@ export default function Settings() {
           <Text style={styles.linkText}>Contact Us</Text>
           <Feather name="chevron-right" size={18} color={colors.muted} />
         </Pressable>
+        {process.env.EXPO_PUBLIC_PRIVACY_POLICY_URL ? (
+          <Pressable testID="settings-privacy" onPress={() => Linking.openURL(process.env.EXPO_PUBLIC_PRIVACY_POLICY_URL as string)} style={styles.linkRow}>
+            <Feather name="lock" size={18} color={colors.onSurface} />
+            <Text style={styles.linkText}>Privacy Policy</Text>
+            <Feather name="chevron-right" size={18} color={colors.muted} />
+          </Pressable>
+        ) : null}
         <Pressable testID="settings-rate" onPress={onRate} style={styles.linkRow}>
           <Feather name="star" size={18} color={colors.onSurface} />
           <Text style={styles.linkText}>Rate AI Pulse</Text>
@@ -179,7 +186,7 @@ export default function Settings() {
           <View />
         </Pressable>
       </View>
-      <Text style={styles.version}>AI Daily v1.0.0</Text>
+      <Text style={styles.version}>AI Pulse v1.0.0</Text>
     </ScrollView>
   );
 }

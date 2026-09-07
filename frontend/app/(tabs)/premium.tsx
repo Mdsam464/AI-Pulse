@@ -44,7 +44,7 @@ export default function Premium() {
         <View style={styles.crown}>
           <Feather name="star" size={26} color={colors.onBrandPrimary} />
         </View>
-        <Text style={styles.title}>AI Daily Premium</Text>
+        <Text style={styles.title}>AI Pulse Premium</Text>
         <Text style={styles.subtitle}>
           {isPremium ? "You're a Premium member. Enjoy the full experience." : "Experience the full insight. Try it free for 7 days."}
         </Text>
