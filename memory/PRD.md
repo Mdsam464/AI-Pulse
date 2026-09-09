@@ -151,3 +151,8 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - Do NOT use the official @react-native-firebase config plugins (iOS mod requires GoogleService-Info.plist and breaks iOS prebuild). Instead: custom plugins/withAndroidFirebase.js applies google-services (4.4.2) + crashlytics (3.0.2) Gradle plugins on Android only; android.googleServicesFile=./google-services.json.
 - react-native.config.js excludes react-native-google-mobile-ads AND all @react-native-firebase/* from iOS autolinking (platforms.ios=null) -> zero AdMob/Firebase footprint in iOS binary; iOS needs no GoogleService-Info.plist.
 - analytics.ts/crash.ts use Firebase but gated to Platform.OS==="android"; iOS no-ops (module absent), web uses Mixpanel.
+
+## iOS build fix (2026-06): correct Firebase/AdMob iOS exclusion
+- ROOT CAUSE of failed EAS iOS build (INSTALL_PODS): RNFirebase pods still installed on iOS -> "SPM + static linkage not supported" duplicate symbols. react-native.config.js platform:{ios:null} is IGNORED by Expo SDK 54 autolinking.
+- FIX: package.json expo.autolinking with BOTH "apple" and "ios" keys excluding @react-native-firebase/app|analytics|crashlytics + react-native-google-mobile-ads. The react-native-config command (Podfile source) runs platform=ios; apple->ios fallback is one-way, so the "ios" key is REQUIRED.
+- Verified: `expo-modules-autolinking react-native-config -p ios` => firebase/admob ABSENT; `-p android` => PRESENT.

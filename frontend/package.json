@@ -2,6 +2,26 @@
   "name": "frontend",
   "main": "expo-router/entry",
   "version": "1.0.0",
+  "expo": {
+    "autolinking": {
+      "apple": {
+        "exclude": [
+          "@react-native-firebase/app",
+          "@react-native-firebase/analytics",
+          "@react-native-firebase/crashlytics",
+          "react-native-google-mobile-ads"
+        ]
+      },
+      "ios": {
+        "exclude": [
+          "@react-native-firebase/app",
+          "@react-native-firebase/analytics",
+          "@react-native-firebase/crashlytics",
+          "react-native-google-mobile-ads"
+        ]
+      }
+    }
+  },
   "scripts": {
     "preinstall": "./scripts/cmd-guard.js --preinstall",
     "start": "expo start",
