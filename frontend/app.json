@@ -18,6 +18,7 @@
     },
     "android": {
       "package": "com.aipulse.app",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "com.google.android.gms.permission.AD_ID"
       ],
@@ -58,7 +59,8 @@
           "androidAppId": "ca-app-pub-6740674974745080~3317727191"
         }
       ],
-      "./plugins/withBillingActivityHardening"
+      "./plugins/withBillingActivityHardening",
+      "./plugins/withAndroidFirebase"
     ],
     "experiments": {
       "typedRoutes": true

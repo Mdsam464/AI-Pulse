@@ -145,3 +145,9 @@ AI News Mobile App: personalized AI news feed, AI-generated summaries, bookmarks
 - Provide Apple SIWA key (.p8 + Team/Key/Client IDs) to activate revocation.
 - Provide iOS Google client ID (or keep Google hidden on iOS).
 - App Store Connect: demo account, App Privacy labels, upload ASC IAP key + create matching products, privacy manifest verification, device/TestFlight testing.
+
+## Correction (2026-06): Firebase is Android-only (not removed)
+- Firebase re-added for ANDROID ONLY. Packages @react-native-firebase/app+analytics+crashlytics 26.4.0.
+- Do NOT use the official @react-native-firebase config plugins (iOS mod requires GoogleService-Info.plist and breaks iOS prebuild). Instead: custom plugins/withAndroidFirebase.js applies google-services (4.4.2) + crashlytics (3.0.2) Gradle plugins on Android only; android.googleServicesFile=./google-services.json.
+- react-native.config.js excludes react-native-google-mobile-ads AND all @react-native-firebase/* from iOS autolinking (platforms.ios=null) -> zero AdMob/Firebase footprint in iOS binary; iOS needs no GoogleService-Info.plist.
+- analytics.ts/crash.ts use Firebase but gated to Platform.OS==="android"; iOS no-ops (module absent), web uses Mixpanel.
