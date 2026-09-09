@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import {
   View,
   Text,
@@ -22,6 +23,7 @@ const GOOGLE_LOGO =
   "https://images.unsplash.com/photo-1662947190722-5d272f82a526?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2MTJ8MHwxfHNlYXJjaHwxfHxnb29nbGUlMjBsb2dvJTIwdHJhbnNwYXJlbnQlMjBwbmd8ZW58MHx8fHwxNzgyNzkyNDgzfDA&ixlib=rb-4.1.0&q=85";
 
 export default function Auth() {
+  useScreenView("Auth");
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { login, register, googleLogin, appleLogin } = useAuth();

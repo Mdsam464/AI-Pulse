@@ -1,4 +1,5 @@
 import React, { useState, useRef } from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import { View, Text, StyleSheet, TextInput, FlatList, ActivityIndicator, Pressable } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -10,6 +11,7 @@ import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 const SUGGESTIONS = ["GPT", "Funding", "Open source", "Agents", "Robotics", "Safety"];
 
 export default function Search() {
+  useScreenView("Search");
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [query, setQuery] = useState("");

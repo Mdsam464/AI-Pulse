@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import { View, Text, StyleSheet, ScrollView, Switch, Pressable, Platform, Alert, Linking } from "react-native";
 import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,6 +12,7 @@ import { showPrivacyOptions, privacyOptionsRequired } from "@/src/utils/ads";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 export default function Settings() {
+  useScreenView("Settings");
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user, logout, refresh, deleteAccount } = useAuth();

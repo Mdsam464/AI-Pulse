@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
@@ -11,6 +12,7 @@ import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 type Tab = "overview" | "revenue" | "sources" | "logs";
 
 export default function Admin() {
+  useScreenView("Admin");
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("overview");

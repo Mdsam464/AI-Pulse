@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Share, Linking, Modal } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -13,6 +14,7 @@ import SmartUpsellModal from "@/src/components/SmartUpsellModal";
 import { colors, spacing, fontSize, fonts, radius } from "@/src/theme";
 
 export default function ArticleDetail() {
+  useScreenView("Article");
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();

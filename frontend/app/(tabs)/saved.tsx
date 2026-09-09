@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import { View, Text, StyleSheet, FlatList, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
@@ -8,6 +9,7 @@ import { api } from "@/src/lib/api";
 import { colors, spacing, fontSize, fonts } from "@/src/theme";
 
 export default function Saved() {
+  useScreenView("Saved");
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [articles, setArticles] = useState<Article[]>([]);

@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import { View, Text, StyleSheet, Pressable, ImageBackground, Platform } from "react-native";import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,6 +16,7 @@ const BG =
 const PERKS = ["Unlimited AI summaries", "Early & trending alerts", "Advanced personalization", "Premium daily digest", "Bookmark collections"];
 
 export default function Paywall() {
+  useScreenView("Paywall");
   const insets = useSafeAreaInsets();
   const router = useRouter();
 

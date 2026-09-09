@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import { View, Text, StyleSheet, Pressable, ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -80,6 +81,7 @@ const STEPS: Step[] = [
 ];
 
 export default function Onboarding() {
+  useScreenView("Onboarding");
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { setUser, logout } = useAuth();

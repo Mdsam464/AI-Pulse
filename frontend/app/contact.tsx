@@ -1,4 +1,5 @@
 import React from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import { View, Text, StyleSheet, ScrollView, Pressable, Linking } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -12,6 +13,7 @@ const WEBSITE_URL = "https://touchstonelabs.ai/aipulse-news";
 const MAILING_ADDRESS = "400A 4th floor, 12 Ajit Singh House, Yusuf Sarai Complex, New Delhi 110016";
 
 export default function Contact() {
+  useScreenView("Contact");
   const insets = useSafeAreaInsets();
   const router = useRouter();
 

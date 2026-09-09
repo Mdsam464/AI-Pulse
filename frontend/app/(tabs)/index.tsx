@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import { View, Text, StyleSheet, FlatList, Pressable, RefreshControl, ActivityIndicator } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -17,6 +18,7 @@ import { shouldShowRatingPrompt } from "@/src/utils/reviewPrompt";
 import { colors, spacing, fontSize, fonts, radius, CATEGORIES } from "@/src/theme";
 
 export default function Home() {
+  useScreenView("Feed");
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();

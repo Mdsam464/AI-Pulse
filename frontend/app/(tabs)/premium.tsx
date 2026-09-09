@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { useScreenView } from "@/src/hooks/use-screen-view";
 import { View, Text, StyleSheet, ScrollView, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
@@ -17,6 +18,7 @@ const FEATURES = [
 ];
 
 export default function Premium() {
+  useScreenView("Premium");
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user, refresh } = useAuth();

@@ -26,6 +26,14 @@ export const analytics = {
       /* never let analytics break the app */
     }
   },
+  // Mixpanel screen view — a normalized event so screens are trackable in funnels.
+  screen(name: string) {
+    try {
+      if (ready) mixpanel.track("Screen Viewed", { screen: name });
+    } catch {
+      /* never let analytics break the app */
+    }
+  },
   identify(id: string) {
     try {
       if (ready) mixpanel.identify(id);

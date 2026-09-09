@@ -53,6 +53,14 @@ export const analytics = {
       /* never let analytics break the app */
     }
   },
+  // GA4 standard `screen_view` — populates Firebase screen/engagement reports.
+  screen(name: string) {
+    try {
+      instance()?.logScreenView({ screen_name: name, screen_class: name });
+    } catch {
+      /* never let analytics break the app */
+    }
+  },
   identify(id: string) {
     try {
       instance()?.setUserId(id);
