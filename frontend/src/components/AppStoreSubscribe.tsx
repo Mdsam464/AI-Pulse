@@ -55,9 +55,23 @@ export default function AppStoreSubscribe({ onSuccess }: { onSuccess?: () => voi
 
   if (!offering || packages.length === 0) {
     return (
-      <Text style={styles.fine} testID="billing-unavailable">
-        Subscription options are unavailable right now. Please try again later.
-      </Text>
+      <View style={{ gap: spacing.sm }} testID="billing-unavailable">
+        <Text style={styles.fine}>
+          Subscription options are unavailable right now. Please try again later.
+        </Text>
+        {error ? (
+          <Text style={styles.error} testID="billing-unavailable-reason">
+            {error}
+          </Text>
+        ) : null}
+        <Pressable testID="restore-purchases" onPress={onRestore} disabled={restoring} hitSlop={8} style={styles.restoreBtn}>
+          {restoring ? (
+            <ActivityIndicator color={colors.onBrandPrimary} size="small" />
+          ) : (
+            <Text style={styles.restoreText}>Restore purchases</Text>
+          )}
+        </Pressable>
+      </View>
     );
   }
 

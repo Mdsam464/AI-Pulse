@@ -75,7 +75,23 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     (async () => {
       try {
         const offerings = await Purchases.getOfferings();
-        if (active) setOffering(offerings.current ?? null);
+        // Prefer the Current offering, but fall back to "default" or the first
+        // available offering so an unset "Current" in RevenueCat doesn't hide
+        // the paywall. Also surface when StoreKit returned zero products.
+        const all = offerings.all ?? {};
+        const chosen =
+          offerings.current ??
+          all["default"] ??
+          (Object.values(all)[0] as PurchasesOffering | undefined) ??
+          null;
+        if (active) {
+          setOffering(chosen);
+          if (!chosen || (chosen.availablePackages?.length ?? 0) === 0) {
+            setError(
+              "No subscription products were returned by the App Store. Check that your products are approved in App Store Connect, linked in RevenueCat, and that the Paid Apps agreement is active."
+            );
+          }
+        }
         const ci = await Purchases.getCustomerInfo();
         if (active) setCustomerInfo(ci);
       } catch (e: any) {
