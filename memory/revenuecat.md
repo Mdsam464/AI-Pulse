@@ -1,4 +1,10 @@
-# RevenueCat — integrated (iOS only) (2026-06)
+# RevenueCat — integrated (iOS only) (2026-06; reconnected + pricing re-synced)
+
+# NOTE (2026-06): OAuth was revoked once and reconnected by user. Pricing re-pushed:
+# $rc_monthly=$3.99/P1M (trial P1W), $rc_annual=$19.99/P1Y (trial P1W). Both attached to "pro".
+# OUTSTANDING: App Store product IDs the user created (AIPulse.monthly / AIPulse.annual) must be
+# matched to the RevenueCat products' App Store store identifiers in the RevenueCat DASHBOARD —
+# the proxy /products endpoint only sets price/duration/trial, NOT the store identifier.
 
 This file is a memory aid for interacting with the user's RevenueCat account via the
 integration proxy later. Do NOT store SDK keys / tokens here (they live in frontend/.env).
