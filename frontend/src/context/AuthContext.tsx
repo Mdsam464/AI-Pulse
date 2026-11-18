@@ -215,22 +215,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const logout = async () => {    try {
-      await api("/auth/logout", { method: "POST" });
-    } catch {
-      /* ignore */
-    }
-    if (Platform.OS !== "web") {
-      try {
-        await GoogleSignin.signOut();
-      } catch {
-        /* ignore */
-      }
-    }
+  const logout = async () => {
+    // Clear the local session FIRST so logout always works, even if a network
+    // call or GoogleSignin (hidden on iOS) hangs. The rest is best-effort.
     await clearToken();
     setUser(null);
     analytics.reset();
     crash.setUserId("");
+    api("/auth/logout", { method: "POST" }).catch(() => {});
+    if (Platform.OS !== "web") {
+      GoogleSignin.signOut().catch(() => {});
+    }
   };
 
   const deleteAccount = async () => {

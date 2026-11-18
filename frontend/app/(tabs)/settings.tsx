@@ -60,6 +60,11 @@ export default function Settings() {
     openStoreListing();
   };
 
+  const onLogout = async () => {
+    await logout();
+    router.replace("/welcome");
+  };
+
   const onDeleteAccount = () => {
     Alert.alert(
       "Delete account?",
@@ -174,7 +179,7 @@ export default function Settings() {
             <Feather name="chevron-right" size={18} color={colors.muted} />
           </Pressable>
         ) : null}
-        <Pressable testID="settings-logout" onPress={logout} style={[styles.linkRow, { borderBottomWidth: 0 }]}>
+        <Pressable testID="settings-logout" onPress={onLogout} style={[styles.linkRow, { borderBottomWidth: 0 }]}>
           <Feather name="log-out" size={18} color={colors.error} />
           <Text style={[styles.linkText, { color: colors.error }]}>Log Out</Text>
           <View />

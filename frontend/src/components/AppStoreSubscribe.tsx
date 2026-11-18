@@ -7,11 +7,13 @@ import type { PurchasesPackage } from "react-native-purchases";
 import Button from "@/src/components/Button";
 import { useSubscription } from "@/src/lib/revenuecat";
 import { useAuth } from "@/src/context/AuthContext";
+import { useRouter } from "expo-router";
 import { colors, spacing, fontSize, fonts } from "@/src/theme";
 
 export default function AppStoreSubscribe({ onSuccess }: { onSuccess?: () => void }) {
   const { offering, loading, purchasing, restoring, error, purchase, restore } = useSubscription();
-  const { refresh } = useAuth();
+  const { user, refresh } = useAuth();
+  const router = useRouter();
   const [info, setInfo] = useState("");
 
   const packages = offering?.availablePackages ?? [];
@@ -25,6 +27,10 @@ export default function AppStoreSubscribe({ onSuccess }: { onSuccess?: () => voi
   const buy = async (pkg?: PurchasesPackage) => {
     if (!pkg) return;
     setInfo("");
+    if (!user) {
+      router.push("/auth");
+      return;
+    }
     const ok = await purchase(pkg);
     if (ok) {
       await refresh();

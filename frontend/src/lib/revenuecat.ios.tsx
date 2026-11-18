@@ -47,6 +47,10 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
   const [purchasing, setPurchasing] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState("");
+  // The ACTIVE RevenueCat app user id (reactive). Readiness is based on this,
+  // NOT customerInfo.originalAppUserId — the latter keeps the first-launch
+  // anonymous id forever and would block every signed-in buyer.
+  const [appUserId, setAppUserId] = useState<string | null>(null);
   const identityRef = useRef<string | null>(null);
   const lastSyncedRef = useRef<string>("");
 
@@ -58,10 +62,12 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
           const { customerInfo: ci } = await Purchases.logIn(user.id);
           identityRef.current = user.id;
           setCustomerInfo(ci);
+          setAppUserId(await Purchases.getAppUserID());
         } else if (!user?.id && identityRef.current) {
           const { customerInfo: ci } = await Purchases.logOut();
           identityRef.current = null;
           setCustomerInfo(ci);
+          setAppUserId(await Purchases.getAppUserID());
         }
       } catch (e: any) {
         setError(String(e?.message || e));
@@ -110,8 +116,9 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
 
   const activeEnt = customerInfo?.entitlements.active?.[REVENUECAT_ENTITLEMENT];
   const isSubscribed = !!activeEnt;
-  const originalId = customerInfo?.originalAppUserId;
-  const identityReady = !!originalId && !originalId.startsWith("$RCAnonymousID:");
+  // Readiness uses the ACTIVE app user id (set after logIn), never
+  // originalAppUserId — that one permanently holds the first-launch anonymous id.
+  const identityReady = !!user?.id && appUserId === user.id;
 
   // Mirror the active entitlement to the backend so server-enforced summaries unlock.
   useEffect(() => {
@@ -137,8 +144,26 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
   const purchase = useCallback(
     async (pkg: PurchasesPackage): Promise<boolean> => {
       setError("");
-      if (!identityReady) {
-        setError("Please wait — finishing sign-in, then try again.");
+      if (!user?.id) {
+        setError("Please sign in to subscribe.");
+        return false;
+      }
+      // Ensure RevenueCat is bound to THIS user right now, so a signed-in buyer
+      // is never falsely blocked by async identity timing.
+      try {
+        let id = await Purchases.getAppUserID();
+        if (id !== user.id) {
+          await Purchases.logIn(user.id);
+          id = await Purchases.getAppUserID();
+          identityRef.current = user.id;
+          setAppUserId(id);
+        }
+        if (id !== user.id) {
+          setError("Couldn't verify your account. Please try again.");
+          return false;
+        }
+      } catch (e: any) {
+        setError(String(e?.message || e) || "Couldn't verify your account.");
         return false;
       }
       setPurchasing(true);
@@ -156,7 +181,7 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
         setPurchasing(false);
       }
     },
-    [identityReady]
+    [user?.id]
   );
 
   const restore = useCallback(async (): Promise<boolean> => {
