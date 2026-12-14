@@ -1,8 +1,8 @@
 {
   "expo": {
     "name": "frontend",
-    "slug": "frontend",
-    "version": "1.0.0",
+    "slug": "ai-pulse",
+    "version": "1.0.19",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
@@ -18,6 +18,7 @@
     },
     "android": {
       "package": "com.aipulse.app",
+      "versionCode": 140,
       "googleServicesFile": "./google-services.json",
       "permissions": [
         "com.google.android.gms.permission.AD_ID"
@@ -64,6 +65,13 @@
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "13a52ce7-ba42-487b-ba97-837b4054300f"
+      }
+    },
+    "owner": "mdsam464s-team"
   }
 }
