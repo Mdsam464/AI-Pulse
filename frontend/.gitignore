@@ -32,7 +32,10 @@ yarn-error.*
 *.pem
 
 # local env files
-.env*.local
+.env
+.env.*
+!.env.example
+google-services.json
 
 # typescript
 *.tsbuildinfo

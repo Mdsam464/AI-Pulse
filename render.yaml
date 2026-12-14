@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: ai-pulse-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DB_POOL_MAX
+        value: "10"
+      - key: JWT_SECRET
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: GOOGLE_WEB_CLIENT_ID
+        sync: false
+      - key: GOOGLE_PLAY_PACKAGE_NAME
+        value: com.aipulse.app
+      - key: GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: APPLE_AUDIENCES
+        value: com.aipulseus.app
+      - key: APPLE_TEAM_ID
+        sync: false
+      - key: APPLE_KEY_ID
+        sync: false
+      - key: APPLE_CLIENT_ID
+        value: com.aipulseus.app
+      - key: APPLE_PRIVATE_KEY
+        sync: false
+      - key: DAILY_AD_REWARD_CAP
+        value: "5"
+      - key: INGEST_INTERVAL_SECONDS
+        value: "3600"

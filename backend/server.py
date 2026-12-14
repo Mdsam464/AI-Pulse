@@ -1,7 +1,8 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Header, Depends
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
+import asyncpg
+import json
 import os
 import re
 import asyncio
@@ -9,7 +10,7 @@ import hashlib
 import logging
 import uuid
 from pathlib import Path
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, EmailStr
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta
 
@@ -17,18 +18,15 @@ import bcrypt
 import jwt
 import httpx
 import feedparser
-
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+from openai import AsyncOpenAI
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
-
-JWT_SECRET = os.environ['JWT_SECRET']
-EMERGENT_LLM_KEY = os.environ['EMERGENT_LLM_KEY']
+JWT_SECRET = os.environ.get('JWT_SECRET', '')
+OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '').strip()
+OPENAI_MODEL = os.environ.get('OPENAI_MODEL', 'gpt-4o-mini').strip() or 'gpt-4o-mini'
+openai_client = AsyncOpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
 GOOGLE_WEB_CLIENT_ID = os.environ.get('GOOGLE_WEB_CLIENT_ID', '')
 
 # Sign in with Apple — audiences must include the iOS bundle id and, for Expo Go
@@ -103,6 +101,7 @@ async def apple_revoke(token: str, token_type: str = "refresh_token") -> None:
         r = await c.post("https://appleid.apple.com/auth/revoke", data=form)
     r.raise_for_status()  # 200 = revoked (or already invalid)
 
+
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("aidaily")
 
@@ -117,19 +116,87 @@ DAILY_AD_REWARD_CAP = int(os.environ.get("DAILY_AD_REWARD_CAP", "5"))
 # How often to refresh news from RSS sources (seconds). Default: every hour.
 INGEST_INTERVAL_SECONDS = int(os.environ.get("INGEST_INTERVAL_SECONDS", "3600"))
 
+_pool: Optional[asyncpg.Pool] = None
+
+
+async def _init_conn(conn: asyncpg.Connection) -> None:
+    await conn.set_type_codec(
+        "jsonb",
+        encoder=json.dumps,
+        decoder=json.loads,
+        schema="pg_catalog",
+    )
+
+
+async def get_pool() -> asyncpg.Pool:
+    """Return the shared asyncpg pool, initializing it lazily on first use."""
+    global _pool
+    if _pool is not None:
+        return _pool
+
+    dsn = (os.environ.get("DATABASE_URL") or os.environ.get("SUPABASE_DB_URL") or "").strip()
+    if not dsn:
+        raise RuntimeError("DATABASE_URL environment variable is required")
+
+    is_local = ("localhost" in dsn or "127.0.0.1" in dsn or "sslmode=disable" in dsn)
+    pool_kwargs = {
+        "min_size": 1,
+        "max_size": int(os.environ.get("DB_POOL_MAX", "10")),
+        # Required for Supabase PgBouncer transaction-mode pooler (port 6543)
+        "statement_cache_size": 0,
+        "init": _init_conn,
+    }
+    if not is_local and "sslmode=" not in dsn:
+        pool_kwargs["ssl"] = "require"
+
+    _pool = await asyncpg.create_pool(dsn, **pool_kwargs)
+    return _pool
+
+
 # ----------------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------------
 
-def now_utc():
+def now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def iso(val) -> Optional[str]:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.isoformat()
+    return str(val)
 
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
+def escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def generate_llm_text(system_message: str, user_message: str, max_tokens: int = 300) -> str:
+    """Generate text via the configured OpenAI chat completions model."""
+    if openai_client is None:
+        raise RuntimeError("OPENAI_API_KEY is not configured")
+    resp = await openai_client.chat.completions.create(
+        model=OPENAI_MODEL,
+        messages=[
+            {"role": "system", "content": system_message},
+            {"role": "user", "content": user_message},
+        ],
+        max_tokens=max_tokens,
+        temperature=0.4,
+    )
+    content = resp.choices[0].message.content if resp.choices else ""
+    return (content or "").strip()
+
+
 def make_token(user_id: str) -> str:
+    if not JWT_SECRET:
+        raise RuntimeError("JWT_SECRET environment variable is required")
     payload = {"user_id": user_id, "exp": now_utc() + timedelta(days=30)}
     return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
 
@@ -177,15 +244,16 @@ def public_user(user: dict) -> dict:
 
 
 async def get_user_by_token(authorization: Optional[str]) -> Optional[dict]:
-    if not authorization or not authorization.startswith("Bearer "):
+    if not authorization or not authorization.startswith("Bearer ") or not JWT_SECRET:
         return None
     token = authorization.split(" ", 1)[1]
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
     except Exception:
         return None
-    user = await db.users.find_one({"user_id": payload.get("user_id")}, {"_id": 0})
-    return user
+    pool = await get_pool()
+    row = await pool.fetchrow("SELECT * FROM public.users WHERE user_id = $1", payload.get("user_id"))
+    return dict(row) if row else None
 
 
 async def current_user(authorization: Optional[str] = Header(None)) -> dict:
@@ -261,30 +329,37 @@ class NotifPrefBody(BaseModel):
 
 @api_router.post("/auth/register")
 async def register(body: RegisterBody):
-    existing = await db.users.find_one({"email": body.email.lower()})
+    pool = await get_pool()
+    email = body.email.lower()
+    existing = await pool.fetchval("SELECT 1 FROM public.users WHERE email = $1", email)
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
     uid = new_id("user")
-    user = {
-        "user_id": uid,
-        "email": body.email.lower(),
-        "name": body.name or body.email.split("@")[0],
-        "password": hash_pw(body.password),
-        "picture": None,
-        "is_admin": False,
-        "onboarding_completed": False,
-        "onboarding": None,
-        "subscription": {"status": "none"},
-        "summary_count": 0,
-        "created_at": now_utc().isoformat(),
-    }
-    await db.users.insert_one(user)
-    return {"token": make_token(uid), "user": public_user(user)}
+    name = body.name or email.split("@")[0]
+    pw_hash = hash_pw(body.password)
+    sub = {"status": "none"}
+    try:
+        row = await pool.fetchrow(
+            """
+            INSERT INTO public.users (
+                user_id, email, name, password, picture, is_admin,
+                onboarding_completed, onboarding, subscription, summary_count, created_at
+            )
+            VALUES ($1, $2, $3, $4, NULL, FALSE, FALSE, NULL, $5::jsonb, 0, $6)
+            RETURNING *
+            """,
+            uid, email, name, pw_hash, sub, now_utc(),
+        )
+    except asyncpg.UniqueViolationError:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    return {"token": make_token(uid), "user": public_user(dict(row))}
 
 
 @api_router.post("/auth/login")
 async def login(body: LoginBody):
-    user = await db.users.find_one({"email": body.email.lower()}, {"_id": 0})
+    pool = await get_pool()
+    row = await pool.fetchrow("SELECT * FROM public.users WHERE email = $1", body.email.lower())
+    user = dict(row) if row else None
     if not user or not user.get("password") or not verify_pw(body.password, user["password"]):
         raise HTTPException(status_code=401, detail="Invalid email or password")
     return {"token": make_token(user["user_id"]), "user": public_user(user)}
@@ -316,26 +391,29 @@ async def google_auth(body: GoogleBody):
     if not email or not google_sub:
         raise HTTPException(status_code=401, detail="No email from Google")
 
-    user = await db.users.find_one({"email": email}, {"_id": 0})
-    if not user:
+    pool = await get_pool()
+    row = await pool.fetchrow("SELECT * FROM public.users WHERE email = $1", email)
+    if not row:
         uid = new_id("user")
-        user = {
-            "user_id": uid,
-            "email": email,
-            "name": claims.get("name") or email.split("@")[0],
-            "password": None,
-            "picture": claims.get("picture"),
-            "google_sub": google_sub,
-            "is_admin": False,
-            "onboarding_completed": False,
-            "onboarding": None,
-            "subscription": {"status": "none"},
-            "summary_count": 0,
-            "created_at": now_utc().isoformat(),
-        }
-        await db.users.insert_one(user)
-    elif not user.get("google_sub"):
-        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"google_sub": google_sub}})
+        name = claims.get("name") or email.split("@")[0]
+        picture = claims.get("picture")
+        row = await pool.fetchrow(
+            """
+            INSERT INTO public.users (
+                user_id, email, name, password, picture, google_sub, is_admin,
+                onboarding_completed, onboarding, subscription, summary_count, created_at
+            )
+            VALUES ($1, $2, $3, NULL, $4, $5, FALSE, FALSE, NULL, $6::jsonb, 0, $7)
+            RETURNING *
+            """,
+            uid, email, name, picture, google_sub, {"status": "none"}, now_utc(),
+        )
+    elif not row["google_sub"]:
+        row = await pool.fetchrow(
+            "UPDATE public.users SET google_sub = $1 WHERE user_id = $2 RETURNING *",
+            google_sub, row["user_id"],
+        )
+    user = dict(row)
     return {"token": make_token(user["user_id"]), "user": public_user(user)}
 
 
@@ -366,40 +444,44 @@ async def apple_auth(body: AppleBody):
     # Email is in the token on first sign-in; the client also forwards it as a fallback.
     email = ((claims.get("email") or body.email or "").lower()) or None
 
-    user = await db.users.find_one({"apple_sub": apple_sub}, {"_id": 0})
-    if not user and email:
+    pool = await get_pool()
+    row = await pool.fetchrow("SELECT * FROM public.users WHERE apple_sub = $1", apple_sub)
+    if not row and email:
         # Link Apple to an existing email account (e.g. previously signed up by email/Google).
-        user = await db.users.find_one({"email": email}, {"_id": 0})
+        row = await pool.fetchrow("SELECT * FROM public.users WHERE email = $1", email)
 
-    if not user:
+    if not row:
         uid = new_id("user")
-        user = {
-            "user_id": uid,
-            "email": email,
-            "name": body.name or (email.split("@")[0] if email else "Apple User"),
-            "password": None,
-            "picture": None,
-            "apple_sub": apple_sub,
-            "is_admin": False,
-            "onboarding_completed": False,
-            "onboarding": None,
-            "subscription": {"status": "none"},
-            "summary_count": 0,
-            "created_at": now_utc().isoformat(),
-        }
-        await db.users.insert_one(user)
+        name = body.name or (email.split("@")[0] if email else "Apple User")
+        row = await pool.fetchrow(
+            """
+            INSERT INTO public.users (
+                user_id, email, name, password, picture, apple_sub, is_admin,
+                onboarding_completed, onboarding, subscription, summary_count, created_at
+            )
+            VALUES ($1, $2, $3, NULL, NULL, $4, FALSE, FALSE, NULL, $5::jsonb, 0, $6)
+            RETURNING *
+            """,
+            uid, email, name, apple_sub, {"status": "none"}, now_utc(),
+        )
+        user = dict(row)
     else:
+        user = dict(row)
         # Never overwrite existing values with nulls; only fill what's missing.
-        updates = {}
-        if not user.get("apple_sub"):
-            updates["apple_sub"] = apple_sub
-        if not user.get("email") and email:
-            updates["email"] = email
-        if (not user.get("name") or user.get("name") == "Apple User") and body.name:
-            updates["name"] = body.name
-        if updates:
-            await db.users.update_one({"user_id": user["user_id"]}, {"$set": updates})
-            user.update(updates)
+        new_apple_sub = user.get("apple_sub") or apple_sub
+        new_email = user.get("email") or email
+        new_name = body.name if ((not user.get("name") or user.get("name") == "Apple User") and body.name) else user.get("name")
+        if new_apple_sub != user.get("apple_sub") or new_email != user.get("email") or new_name != user.get("name"):
+            row = await pool.fetchrow(
+                """
+                UPDATE public.users
+                SET apple_sub = $1, email = $2, name = $3
+                WHERE user_id = $4
+                RETURNING *
+                """,
+                new_apple_sub, new_email, new_name, user["user_id"],
+            )
+            user = dict(row)
 
     # Exchange the one-time auth code for a refresh token so we can revoke Apple
     # access on account deletion (Apple 5.1.1(v)). No-op until Apple keys are set.
@@ -408,7 +490,10 @@ async def apple_auth(body: AppleBody):
             tokens = await apple_exchange_code(body.authorization_code)
             rt = tokens.get("refresh_token")
             if rt:
-                await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"apple_refresh_token": rt}})
+                await pool.execute(
+                    "UPDATE public.users SET apple_refresh_token = $1 WHERE user_id = $2",
+                    rt, user["user_id"],
+                )
         except Exception as e:
             logger.error(f"Apple code exchange failed: {e}")
 
@@ -437,10 +522,13 @@ async def delete_account(user: dict = Depends(current_user)):
             await apple_revoke(rt)
         except Exception as e:
             logger.error(f"Apple token revoke failed: {e}")
-    await db.bookmarks.delete_many({"user_id": uid})
-    await db.notification_preferences.delete_many({"user_id": uid})
-    await db.subscriptions.delete_many({"user_id": uid})
-    await db.users.delete_one({"user_id": uid})
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("DELETE FROM public.bookmarks WHERE user_id = $1", uid)
+            await conn.execute("DELETE FROM public.notification_preferences WHERE user_id = $1", uid)
+            await conn.execute("DELETE FROM public.subscriptions WHERE user_id = $1", uid)
+            await conn.execute("DELETE FROM public.users WHERE user_id = $1", uid)
     return {"ok": True}
 
 
@@ -450,19 +538,25 @@ async def delete_account(user: dict = Depends(current_user)):
 
 @api_router.post("/onboarding")
 async def save_onboarding(body: OnboardingBody, user: dict = Depends(current_user)):
+    pool = await get_pool()
     onboarding = body.dict()
-    await db.users.update_one(
-        {"user_id": user["user_id"]},
-        {"$set": {"onboarding": onboarding, "onboarding_completed": True}},
+    row = await pool.fetchrow(
+        """
+        UPDATE public.users
+        SET onboarding = $1::jsonb, onboarding_completed = TRUE
+        WHERE user_id = $2
+        RETURNING *
+        """,
+        onboarding, user["user_id"],
     )
-    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    return {"user": public_user(updated)}
+    return {"user": public_user(dict(row))}
 
 
 @api_router.get("/profile")
 async def profile(user: dict = Depends(current_user)):
-    bm = await db.bookmarks.count_documents({"user_id": user["user_id"]})
-    return {"user": public_user(user), "bookmark_count": bm}
+    pool = await get_pool()
+    bm = await pool.fetchval("SELECT count(*) FROM public.bookmarks WHERE user_id = $1", user["user_id"])
+    return {"user": public_user(user), "bookmark_count": int(bm or 0)}
 
 
 # ----------------------------------------------------------------------------
@@ -478,7 +572,7 @@ def article_public(a: dict, bookmarked_ids: set = None) -> dict:
         "source_name": a.get("source_name"),
         "image_url": a.get("image_url"),
         "category": a.get("category"),
-        "published_at": a.get("published_at"),
+        "published_at": iso(a.get("published_at")),
         "featured": a.get("featured", False),
         "has_ai_summary": bool(a.get("ai_summary")),
         "bookmarked": (a["article_id"] in bookmarked_ids) if bookmarked_ids is not None else False,
@@ -487,59 +581,81 @@ def article_public(a: dict, bookmarked_ids: set = None) -> dict:
 
 @api_router.get("/categories")
 async def get_categories():
-    cats = await db.categories.find({}, {"_id": 0}).to_list(100)
-    return {"categories": cats}
+    pool = await get_pool()
+    rows = await pool.fetch("SELECT slug, name, icon FROM public.categories")
+    return {"categories": [dict(r) for r in rows]}
 
 
 @api_router.get("/digest/today")
 async def daily_digest(user: dict = Depends(current_user)):
+    pool = await get_pool()
     today = now_utc().strftime("%Y-%m-%d")
-    cached = await db.digests.find_one({"date": today}, {"_id": 0})
+    cached = await pool.fetchrow(
+        "SELECT date, digest, article_count, generated_at FROM public.digests WHERE date = $1",
+        today,
+    )
     if cached:
-        return {"digest": cached}
+        d = dict(cached)
+        d["generated_at"] = iso(d.get("generated_at"))
+        return {"digest": d}
 
-    arts = await db.articles.find({}, {"_id": 0}).sort("published_at", -1).limit(10).to_list(10)
+    arts = await pool.fetch(
+        "SELECT title, source_name, summary FROM public.articles ORDER BY published_at DESC LIMIT 10"
+    )
     if not arts:
         raise HTTPException(status_code=404, detail="No articles available yet")
 
     headlines = "\n".join(
-        [f"- {a.get('title')} ({a.get('source_name')}): {(a.get('summary') or '')[:200]}" for a in arts]
+        [f"- {a['title']} ({a['source_name']}): {(a['summary'] or '')[:200]}" for a in arts]
     )
     try:
-        chat = LlmChat(
-            api_key=EMERGENT_LLM_KEY,
-            session_id=f"digest_{today}",
+        text = await generate_llm_text(
             system_message=(
                 "You are an AI news editor writing a punchy daily briefing titled 'What happened in AI today'. "
                 "Given today's top headlines, write a cohesive 3-4 sentence narrative capturing the biggest themes "
                 "and why they matter. Be specific, neutral and engaging. Under 90 words. "
                 "No bullet points, no preamble, no title."
             ),
-        ).with_model("openai", "gpt-5.5")
-        result = await chat.send_message(UserMessage(text=f"Today's top AI headlines:\n{headlines}"))
-        text = result if isinstance(result, str) else str(result)
+            user_message=f"Today's top AI headlines:\n{headlines}",
+            max_tokens=220,
+        )
+        if not text:
+            raise ValueError("Empty response from OpenAI")
     except Exception as e:
         logger.error(f"Digest generation failed: {e}")
         raise HTTPException(status_code=502, detail="Daily digest service unavailable")
 
-    doc = {
-        "date": today,
-        "digest": text.strip(),
-        "article_count": len(arts),
-        "generated_at": now_utc().isoformat(),
-    }
-    await db.digests.insert_one(dict(doc))
+    gen_at = now_utc()
+    inserted = await pool.fetchrow(
+        """
+        INSERT INTO public.digests (date, digest, article_count, generated_at)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (date) DO NOTHING
+        RETURNING date, digest, article_count, generated_at
+        """,
+        today, text.strip(), len(arts), gen_at,
+    )
+    if not inserted:
+        inserted = await pool.fetchrow(
+            "SELECT date, digest, article_count, generated_at FROM public.digests WHERE date = $1",
+            today,
+        )
+    doc = dict(inserted)
+    doc["generated_at"] = iso(doc.get("generated_at"))
     return {"digest": doc}
 
 
 @api_router.get("/articles/featured")
 async def featured_articles(user: Optional[dict] = Depends(optional_user)):
-    a = await db.articles.find_one({"featured": True}, {"_id": 0}, sort=[("published_at", -1)])
-    if not a:
-        a = await db.articles.find_one({}, {"_id": 0}, sort=[("published_at", -1)])
-    if not a:
+    pool = await get_pool()
+    row = await pool.fetchrow(
+        "SELECT * FROM public.articles WHERE featured = TRUE ORDER BY published_at DESC LIMIT 1"
+    )
+    if not row:
+        row = await pool.fetchrow("SELECT * FROM public.articles ORDER BY published_at DESC LIMIT 1")
+    if not row:
         return {"article": None}
-    return {"article": article_public(a)}
+    return {"article": article_public(dict(row))}
 
 
 @api_router.get("/articles")
@@ -551,29 +667,45 @@ async def list_articles(
     skip: int = 0,
     user: Optional[dict] = Depends(optional_user),
 ):
-    query = {}
+    pool = await get_pool()
+    conditions = []
+    params = []
+    idx = 1
+
     if category and category != "all":
-        query["category"] = category
+        conditions.append(f"category = ${idx}")
+        params.append(category)
+        idx += 1
     if featured is not None:
-        query["featured"] = featured
+        conditions.append(f"featured = ${idx}")
+        params.append(featured)
+        idx += 1
     if search:
-        query["$or"] = [
-            {"title": {"$regex": re.escape(search), "$options": "i"}},
-            {"summary": {"$regex": re.escape(search), "$options": "i"}},
-        ]
+        pattern = f"%{escape_like(search)}%"
+        conditions.append(f"(title ILIKE ${idx} ESCAPE '\\' OR summary ILIKE ${idx} ESCAPE '\\')")
+        params.append(pattern)
+        idx += 1
+
+    where_sql = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    params.extend([limit, skip])
+    rows = await pool.fetch(
+        f"SELECT * FROM public.articles {where_sql} ORDER BY published_at DESC LIMIT ${idx} OFFSET ${idx + 1}",
+        *params,
+    )
+    items = [dict(r) for r in rows]
 
     bookmarked_ids = set()
     if user:
-        bms = await db.bookmarks.find({"user_id": user["user_id"]}, {"_id": 0, "article_id": 1}).to_list(1000)
+        bms = await pool.fetch(
+            "SELECT article_id FROM public.bookmarks WHERE user_id = $1 LIMIT 1000",
+            user["user_id"],
+        )
         bookmarked_ids = {b["article_id"] for b in bms}
 
     # Personalized ordering: boost articles in user's interest categories
     interests = []
     if user and user.get("onboarding"):
         interests = [i.lower() for i in (user["onboarding"].get("interests") or [])]
-
-    cursor = db.articles.find(query, {"_id": 0}).sort("published_at", -1).skip(skip).limit(limit)
-    items = await cursor.to_list(limit)
 
     if interests and not search:
         def score(a):
@@ -585,12 +717,17 @@ async def list_articles(
 
 @api_router.get("/articles/{article_id}")
 async def article_detail(article_id: str, user: Optional[dict] = Depends(optional_user)):
-    a = await db.articles.find_one({"article_id": article_id}, {"_id": 0})
-    if not a:
+    pool = await get_pool()
+    row = await pool.fetchrow("SELECT * FROM public.articles WHERE article_id = $1", article_id)
+    if not row:
         raise HTTPException(status_code=404, detail="Article not found")
+    a = dict(row)
     bookmarked = False
     if user:
-        bm = await db.bookmarks.find_one({"user_id": user["user_id"], "article_id": article_id})
+        bm = await pool.fetchval(
+            "SELECT 1 FROM public.bookmarks WHERE user_id = $1 AND article_id = $2",
+            user["user_id"], article_id,
+        )
         bookmarked = bool(bm)
     pub = article_public(a)
     pub["content"] = a.get("content") or a.get("summary")
@@ -601,9 +738,11 @@ async def article_detail(article_id: str, user: Optional[dict] = Depends(optiona
 
 @api_router.post("/articles/{article_id}/summarize")
 async def summarize_article(article_id: str, user: dict = Depends(current_user)):
-    a = await db.articles.find_one({"article_id": article_id}, {"_id": 0})
-    if not a:
+    pool = await get_pool()
+    row = await pool.fetchrow("SELECT * FROM public.articles WHERE article_id = $1", article_id)
+    if not row:
         raise HTTPException(status_code=404, detail="Article not found")
+    a = dict(row)
 
     if a.get("ai_summary"):
         return {"ai_summary": a["ai_summary"], "cached": True}
@@ -615,21 +754,26 @@ async def summarize_article(article_id: str, user: dict = Depends(current_user))
 
     source_text = (a.get("content") or a.get("summary") or a.get("title") or "")[:6000]
     try:
-        chat = LlmChat(
-            api_key=EMERGENT_LLM_KEY,
-            session_id=f"summary_{article_id}",
+        ai_summary = await generate_llm_text(
             system_message="You are an expert AI news editor. Write concise, neutral summaries of AI news articles. Output 3 short bullet-style takeaways (each on a new line starting with '• '), then a one-sentence 'Why it matters:' line. Keep it under 110 words total. No preamble.",
-        ).with_model("openai", "gpt-5.5")
-        msg = UserMessage(text=f"Title: {a.get('title')}\n\nArticle:\n{source_text}")
-        result = await chat.send_message(msg)
-        ai_summary = result if isinstance(result, str) else str(result)
+            user_message=f"Title: {a.get('title')}\n\nArticle:\n{source_text}",
+            max_tokens=250,
+        )
+        if not ai_summary:
+            raise ValueError("Empty response from OpenAI")
     except Exception as e:
         logger.error(f"Summary generation failed: {e}")
         raise HTTPException(status_code=502, detail="AI summary service unavailable")
 
-    await db.articles.update_one({"article_id": article_id}, {"$set": {"ai_summary": ai_summary}})
+    await pool.execute(
+        "UPDATE public.articles SET ai_summary = $1 WHERE article_id = $2",
+        ai_summary, article_id,
+    )
     if not premium:
-        await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"summary_count": 1}})
+        await pool.execute(
+            "UPDATE public.users SET summary_count = summary_count + 1 WHERE user_id = $1",
+            user["user_id"],
+        )
     return {"ai_summary": ai_summary, "cached": False}
 
 
@@ -649,13 +793,20 @@ async def grant_summary_reward(user: dict = Depends(current_user)):
             "ads_remaining": 0,
             "message": "You've used all free ad unlocks for today. Upgrade to Premium for unlimited AI summaries.",
         }
-    await db.users.update_one(
-        {"user_id": user["user_id"]},
-        {"$inc": {"bonus_summaries": 1}, "$set": {"reward_day": today, "reward_day_count": used + 1}},
+    pool = await get_pool()
+    updated = await pool.fetchrow(
+        """
+        UPDATE public.users
+        SET bonus_summaries = bonus_summaries + 1,
+            reward_day = $1,
+            reward_day_count = $2
+        WHERE user_id = $3
+        RETURNING summary_count, bonus_summaries
+        """,
+        today, used + 1, user["user_id"],
     )
-    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    used_summaries = updated.get("summary_count", 0)
-    limit = FREE_SUMMARY_LIMIT + updated.get("bonus_summaries", 0)
+    used_summaries = updated["summary_count"]
+    limit = FREE_SUMMARY_LIMIT + updated["bonus_summaries"]
     return {
         "ok": True,
         "remaining": max(0, limit - used_summaries),
@@ -684,30 +835,47 @@ async def reward_status(user: dict = Depends(current_user)):
 
 @api_router.get("/bookmarks")
 async def get_bookmarks(user: dict = Depends(current_user)):
-    bms = await db.bookmarks.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
-    ids = [b["article_id"] for b in bms]
-    articles = await db.articles.find({"article_id": {"$in": ids}}, {"_id": 0}).to_list(500)
-    by_id = {a["article_id"]: a for a in articles}
-    ordered = [article_public(by_id[i], set(ids)) for i in ids if i in by_id]
-    return {"articles": ordered}
+    pool = await get_pool()
+    rows = await pool.fetch(
+        """
+        SELECT a.*
+        FROM public.bookmarks b
+        JOIN public.articles a ON a.article_id = b.article_id
+        WHERE b.user_id = $1
+        ORDER BY b.created_at DESC
+        LIMIT 500
+        """,
+        user["user_id"],
+    )
+    articles = [dict(r) for r in rows]
+    ids = {a["article_id"] for a in articles}
+    return {"articles": [article_public(a, ids) for a in articles]}
 
 
 @api_router.post("/bookmarks/{article_id}")
 async def add_bookmark(article_id: str, user: dict = Depends(current_user)):
-    a = await db.articles.find_one({"article_id": article_id})
-    if not a:
+    pool = await get_pool()
+    exists = await pool.fetchval("SELECT 1 FROM public.articles WHERE article_id = $1", article_id)
+    if not exists:
         raise HTTPException(status_code=404, detail="Article not found")
-    await db.bookmarks.update_one(
-        {"user_id": user["user_id"], "article_id": article_id},
-        {"$set": {"user_id": user["user_id"], "article_id": article_id, "created_at": now_utc().isoformat()}},
-        upsert=True,
+    await pool.execute(
+        """
+        INSERT INTO public.bookmarks (user_id, article_id, created_at)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (user_id, article_id) DO UPDATE SET created_at = EXCLUDED.created_at
+        """,
+        user["user_id"], article_id, now_utc(),
     )
     return {"ok": True, "bookmarked": True}
 
 
 @api_router.delete("/bookmarks/{article_id}")
 async def remove_bookmark(article_id: str, user: dict = Depends(current_user)):
-    await db.bookmarks.delete_one({"user_id": user["user_id"], "article_id": article_id})
+    pool = await get_pool()
+    await pool.execute(
+        "DELETE FROM public.bookmarks WHERE user_id = $1 AND article_id = $2",
+        user["user_id"], article_id,
+    )
     return {"ok": True, "bookmarked": False}
 
 
@@ -717,8 +885,16 @@ async def remove_bookmark(article_id: str, user: dict = Depends(current_user)):
 
 @api_router.get("/notifications/preferences")
 async def get_notif_prefs(user: dict = Depends(current_user)):
-    prefs = await db.notification_preferences.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    if not prefs:
+    pool = await get_pool()
+    row = await pool.fetchrow(
+        """
+        SELECT user_id, alert_mode, breaking_news, daily_digest, email_alerts
+        FROM public.notification_preferences
+        WHERE user_id = $1
+        """,
+        user["user_id"],
+    )
+    if not row:
         prefs = {
             "user_id": user["user_id"],
             "alert_mode": (user.get("onboarding") or {}).get("alert_mode", "push"),
@@ -726,14 +902,26 @@ async def get_notif_prefs(user: dict = Depends(current_user)):
             "daily_digest": True,
             "email_alerts": False,
         }
+    else:
+        prefs = dict(row)
     return {"preferences": prefs}
 
 
 @api_router.put("/notifications/preferences")
 async def set_notif_prefs(body: NotifPrefBody, user: dict = Depends(current_user)):
+    pool = await get_pool()
     prefs = {"user_id": user["user_id"], **body.dict()}
-    await db.notification_preferences.update_one(
-        {"user_id": user["user_id"]}, {"$set": prefs}, upsert=True
+    await pool.execute(
+        """
+        INSERT INTO public.notification_preferences (user_id, alert_mode, breaking_news, daily_digest, email_alerts)
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (user_id) DO UPDATE SET
+            alert_mode = EXCLUDED.alert_mode,
+            breaking_news = EXCLUDED.breaking_news,
+            daily_digest = EXCLUDED.daily_digest,
+            email_alerts = EXCLUDED.email_alerts
+        """,
+        prefs["user_id"], prefs["alert_mode"], prefs["breaking_news"], prefs["daily_digest"], prefs["email_alerts"],
     )
     return {"preferences": prefs}
 
@@ -771,14 +959,23 @@ async def start_trial(user: dict = Depends(current_user)):
         "expires_at": (now_utc() + timedelta(days=7)).isoformat(),
         "trial": True,
     }
-    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"subscription": new_sub}})
+    pool = await get_pool()
+    await pool.execute(
+        "UPDATE public.users SET subscription = $1::jsonb WHERE user_id = $2",
+        new_sub, user["user_id"],
+    )
     return {"subscription": new_sub, "is_premium": True}
 
 
 @api_router.post("/subscription/cancel")
 async def cancel_subscription(user: dict = Depends(current_user)):
-    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"subscription": {"status": "cancelled"}}})
-    return {"subscription": {"status": "cancelled"}, "is_premium": False}
+    pool = await get_pool()
+    cancelled = {"status": "cancelled"}
+    await pool.execute(
+        "UPDATE public.users SET subscription = $1::jsonb WHERE user_id = $2",
+        cancelled, user["user_id"],
+    )
+    return {"subscription": cancelled, "is_premium": False}
 
 
 class GoogleVerifyBody(BaseModel):
@@ -798,17 +995,16 @@ class AppleActivateBody(BaseModel):
 
 def load_play_sa_info():
     """Load the Google Play service-account credentials from env JSON or a key file."""
-    import json as _json
     raw = os.environ.get("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", "").strip()
     if raw and raw != "REPLACE_WITH_SERVICE_ACCOUNT_JSON":
         # Some env parsers keep the surrounding quotes — strip a matching pair.
         if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
             raw = raw[1:-1]
-        return _json.loads(raw)
+        return json.loads(raw)
     path = os.environ.get("GOOGLE_PLAY_SERVICE_ACCOUNT_FILE", str(ROOT_DIR / "google_play_sa.json"))
     if os.path.exists(path):
         with open(path) as f:
-            return _json.load(f)
+            return json.load(f)
     return None
 
 
@@ -856,34 +1052,45 @@ async def verify_google_purchase(body: GoogleVerifyBody, user: dict = Depends(cu
         "state": state,
         "trial": False,
     }
-    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"subscription": new_sub}})
-    await db.subscriptions.update_one(
-        {"purchase_token": body.purchaseToken},
-        {"$set": {
-            "user_id": user["user_id"], "purchase_token": body.purchaseToken,
-            "product_id": body.productId, "base_plan": base_plan, "state": state,
-            "expiry": expiry, "updated_at": now_utc().isoformat(),
-        }},
-        upsert=True,
-    )
-    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    return {"ok": True, "is_premium": is_premium_active(updated), "expires_at": expiry, "base_plan": base_plan}
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            updated = await conn.fetchrow(
+                "UPDATE public.users SET subscription = $1::jsonb WHERE user_id = $2 RETURNING *",
+                new_sub, user["user_id"],
+            )
+            await conn.execute(
+                """
+                INSERT INTO public.subscriptions (purchase_token, user_id, product_id, base_plan, state, expiry, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                ON CONFLICT (purchase_token) DO UPDATE SET
+                    user_id = EXCLUDED.user_id,
+                    product_id = EXCLUDED.product_id,
+                    base_plan = EXCLUDED.base_plan,
+                    state = EXCLUDED.state,
+                    expiry = EXCLUDED.expiry,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                body.purchaseToken, user["user_id"], body.productId, base_plan, state, expiry, now_utc(),
+            )
+    return {"ok": True, "is_premium": is_premium_active(dict(updated)), "expires_at": expiry, "base_plan": base_plan}
 
 
 @api_router.post("/subscription/apple/activate")
 async def activate_apple(body: AppleActivateBody, user: dict = Depends(current_user)):
     """Mirror the iOS RevenueCat 'pro' entitlement to the backend so server-enforced
     features (the AI summary limit, premium gating) respect an active App Store sub."""
+    pool = await get_pool()
     if not body.active:
         sub = user.get("subscription") or {}
         # Only downgrade subs we granted from the App Store; never clobber Play/trial.
         if sub.get("source") == "app_store":
-            await db.users.update_one(
-                {"user_id": user["user_id"]},
-                {"$set": {"subscription": {"status": "expired", "source": "app_store"}}},
+            updated = await pool.fetchrow(
+                "UPDATE public.users SET subscription = $1::jsonb WHERE user_id = $2 RETURNING *",
+                {"status": "expired", "source": "app_store"}, user["user_id"],
             )
-        updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
-        return {"ok": True, "is_premium": is_premium_active(updated)}
+            return {"ok": True, "is_premium": is_premium_active(dict(updated))}
+        return {"ok": True, "is_premium": is_premium_active(user)}
 
     expiry = body.expires_at
     if not expiry:
@@ -898,9 +1105,11 @@ async def activate_apple(body: AppleActivateBody, user: dict = Depends(current_u
         "expires_at": expiry,
         "trial": False,
     }
-    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"subscription": new_sub}})
-    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    return {"ok": True, "is_premium": is_premium_active(updated), "expires_at": expiry}
+    updated = await pool.fetchrow(
+        "UPDATE public.users SET subscription = $1::jsonb WHERE user_id = $2 RETURNING *",
+        new_sub, user["user_id"],
+    )
+    return {"ok": True, "is_premium": is_premium_active(dict(updated)), "expires_at": expiry}
 
 
 @api_router.post("/webhooks/google-play/rtdn")
@@ -908,10 +1117,9 @@ async def google_play_rtdn(payload: dict):
     # Real-Time Developer Notifications. Verify + refresh subscription state server-side.
     try:
         import base64 as _b64
-        import json as _json
         data = payload.get("message", {}).get("data")
         if data:
-            notif = _json.loads(_b64.b64decode(data).decode("utf-8"))
+            notif = json.loads(_b64.b64decode(data).decode("utf-8"))
             logger.info(f"RTDN received: {list(notif.keys())}")
     except Exception as e:
         logger.error(f"RTDN parse error: {e}")
@@ -924,13 +1132,18 @@ async def google_play_rtdn(payload: dict):
 
 @api_router.get("/admin/stats")
 async def admin_stats(user: dict = Depends(admin_user)):
-    return {
-        "users": await db.users.count_documents({}),
-        "articles": await db.articles.count_documents({}),
-        "sources": await db.news_sources.count_documents({}),
-        "premium_users": await db.users.count_documents({"subscription.status": {"$in": ["trial", "active"]}}),
-        "summaries": await db.articles.count_documents({"ai_summary": {"$ne": None}}),
-    }
+    pool = await get_pool()
+    row = await pool.fetchrow(
+        """
+        SELECT
+            (SELECT count(*) FROM public.users) AS users,
+            (SELECT count(*) FROM public.articles) AS articles,
+            (SELECT count(*) FROM public.news_sources) AS sources,
+            (SELECT count(*) FROM public.users WHERE subscription->>'status' IN ('trial', 'active')) AS premium_users,
+            (SELECT count(*) FROM public.articles WHERE ai_summary IS NOT NULL) AS summaries
+        """
+    )
+    return {k: int(row[k] or 0) for k in ("users", "articles", "sources", "premium_users", "summaries")}
 
 
 @api_router.get("/admin/revenue")
@@ -946,21 +1159,30 @@ async def admin_revenue(user: dict = Depends(admin_user)):
     monthly_price = price_of(DEFAULT_PRICING["monthly"]["price"])   # e.g. 3.99
     annual_price = price_of(DEFAULT_PRICING["annual"]["price"])     # e.g. 19.99
 
-    active = await db.users.count_documents({"subscription.status": "active"})
-    trialing = await db.users.count_documents({"subscription.status": "trial"})
-    cancelled = await db.users.count_documents({"subscription.status": "cancelled"})
-    total_users = await db.users.count_documents({})
+    pool = await get_pool()
+    counts = await pool.fetchrow(
+        """
+        SELECT
+            count(*) AS total_users,
+            count(*) FILTER (WHERE subscription->>'status' = 'active') AS active,
+            count(*) FILTER (WHERE subscription->>'status' = 'trial') AS trialing,
+            count(*) FILTER (WHERE subscription->>'status' = 'cancelled') AS cancelled
+        FROM public.users
+        """
+    )
+    active = int(counts["active"] or 0)
+    trialing = int(counts["trialing"] or 0)
+    cancelled = int(counts["cancelled"] or 0)
+    total_users = int(counts["total_users"] or 0)
 
-    # Iterate paying/trial users to classify monthly vs annual and compute MRR.
-    cursor = db.users.find(
-        {"subscription.status": {"$in": ["active", "trial"]}},
-        {"_id": 0, "subscription": 1},
+    rows = await pool.fetch(
+        "SELECT subscription FROM public.users WHERE subscription->>'status' IN ('active', 'trial')"
     )
     monthly_count = annual_count = 0
     mrr = 0.0
     trial_pipeline_mrr = 0.0
-    async for u in cursor:
-        sub = u.get("subscription") or {}
+    for r in rows:
+        sub = r["subscription"] or {}
         base = str(sub.get("base_plan") or "").lower()
         is_annual = "annual" in base
         monthly_equiv = (annual_price / 12.0) if is_annual else monthly_price
@@ -994,29 +1216,37 @@ async def admin_revenue(user: dict = Depends(admin_user)):
 
 @api_router.get("/admin/sources")
 async def admin_get_sources(user: dict = Depends(admin_user)):
-    sources = await db.news_sources.find({}, {"_id": 0}).to_list(200)
+    pool = await get_pool()
+    rows = await pool.fetch("SELECT * FROM public.news_sources LIMIT 200")
+    sources = []
+    for r in rows:
+        d = dict(r)
+        d["created_at"] = iso(d.get("created_at"))
+        sources.append(d)
     return {"sources": sources}
 
 
 @api_router.post("/admin/sources")
 async def admin_add_source(body: SourceBody, user: dict = Depends(admin_user)):
-    src = {
-        "source_id": new_id("src"),
-        "name": body.name,
-        "url": body.url,
-        "category": body.category or "general",
-        "active": True,
-        "created_at": now_utc().isoformat(),
-        "last_status": "pending",
-    }
-    await db.news_sources.insert_one(src)
-    src.pop("_id", None)
+    pool = await get_pool()
+    src_id = new_id("src")
+    row = await pool.fetchrow(
+        """
+        INSERT INTO public.news_sources (source_id, name, url, category, active, last_status, created_at)
+        VALUES ($1, $2, $3, $4, TRUE, 'pending', $5)
+        RETURNING *
+        """,
+        src_id, body.name, body.url, body.category or "general", now_utc(),
+    )
+    src = dict(row)
+    src["created_at"] = iso(src.get("created_at"))
     return {"source": src}
 
 
 @api_router.delete("/admin/sources/{source_id}")
 async def admin_delete_source(source_id: str, user: dict = Depends(admin_user)):
-    await db.news_sources.delete_one({"source_id": source_id})
+    pool = await get_pool()
+    await pool.execute("DELETE FROM public.news_sources WHERE source_id = $1", source_id)
     return {"ok": True}
 
 
@@ -1028,24 +1258,35 @@ async def admin_ingest(user: dict = Depends(admin_user)):
 
 @api_router.get("/admin/logs")
 async def admin_logs(user: dict = Depends(admin_user)):
-    logs = await db.admin_logs.find({}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    pool = await get_pool()
+    rows = await pool.fetch(
+        "SELECT source_name, status, message, created_at FROM public.admin_logs ORDER BY created_at DESC LIMIT 50"
+    )
+    logs = []
+    for r in rows:
+        d = dict(r)
+        d["created_at"] = iso(d.get("created_at"))
+        logs.append(d)
     return {"logs": logs}
 
 
 @api_router.post("/admin/articles/{article_id}/feature")
 async def admin_feature(article_id: str, user: dict = Depends(admin_user)):
-    a = await db.articles.find_one({"article_id": article_id}, {"_id": 0})
-    if not a:
+    pool = await get_pool()
+    row = await pool.fetchrow(
+        "UPDATE public.articles SET featured = NOT featured WHERE article_id = $1 RETURNING featured",
+        article_id,
+    )
+    if not row:
         raise HTTPException(status_code=404, detail="Article not found")
-    new_val = not a.get("featured", False)
-    await db.articles.update_one({"article_id": article_id}, {"$set": {"featured": new_val}})
-    return {"ok": True, "featured": new_val}
+    return {"ok": True, "featured": bool(row["featured"])}
 
 
 @api_router.get("/admin/categories")
 async def admin_categories(user: dict = Depends(admin_user)):
-    cats = await db.categories.find({}, {"_id": 0}).to_list(100)
-    return {"categories": cats}
+    pool = await get_pool()
+    rows = await pool.fetch("SELECT slug, name, icon FROM public.categories LIMIT 100")
+    return {"categories": [dict(r) for r in rows]}
 
 
 # ----------------------------------------------------------------------------
@@ -1119,26 +1360,30 @@ def extract_image(entry) -> Optional[str]:
     return None
 
 
-def parse_published(entry) -> str:
+def parse_published(entry) -> datetime:
     try:
         if entry.get("published_parsed"):
             import calendar
             ts = calendar.timegm(entry["published_parsed"])
-            return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+            return datetime.fromtimestamp(ts, tz=timezone.utc)
     except Exception:
         pass
-    return now_utc().isoformat()
+    return now_utc()
 
 
 async def ingest_source(src: dict) -> int:
+    pool = await get_pool()
     try:
         feed = await asyncio.to_thread(feedparser.parse, src["url"])
     except Exception as e:
-        await db.admin_logs.insert_one({
-            "source_name": src["name"], "status": "error",
-            "message": str(e)[:300], "created_at": now_utc().isoformat(),
-        })
-        await db.news_sources.update_one({"source_id": src.get("source_id")}, {"$set": {"last_status": "error"}})
+        await pool.execute(
+            "INSERT INTO public.admin_logs (source_name, status, message, created_at) VALUES ($1, 'error', $2, $3)",
+            src["name"], str(e)[:300], now_utc(),
+        )
+        await pool.execute(
+            "UPDATE public.news_sources SET last_status = 'error' WHERE source_id = $1",
+            src.get("source_id"),
+        )
         return 0
 
     added = 0
@@ -1147,50 +1392,50 @@ async def ingest_source(src: dict) -> int:
         if not link:
             continue
         article_id = "art_" + hashlib.md5(link.encode()).hexdigest()[:16]
-        existing = await db.articles.find_one({"article_id": article_id}, {"_id": 0, "article_id": 1})
-        if existing:
-            continue
         title = strip_html(entry.get("title", "Untitled"))
         raw_summary = strip_html(entry.get("summary", "") or entry.get("description", ""))
         summary = raw_summary[:400]
         content = raw_summary[:4000]
         category = categorize(title, raw_summary, src.get("category", "tools"))
-        doc = {
-            "article_id": article_id,
-            "title": title,
-            "summary": summary,
-            "content": content,
-            "url": link,
-            "source_name": src["name"],
-            "image_url": extract_image(entry) or PLACEHOLDER_IMG,
-            "category": category,
-            "published_at": parse_published(entry),
-            "featured": False,
-            "ai_summary": None,
-            "created_at": now_utc().isoformat(),
-        }
-        await db.articles.insert_one(doc)
-        added += 1
+        inserted = await pool.fetchval(
+            """
+            INSERT INTO public.articles (
+                article_id, title, summary, content, url, source_name,
+                image_url, category, published_at, featured, ai_summary, created_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, NULL, $10)
+            ON CONFLICT (article_id) DO NOTHING
+            RETURNING article_id
+            """,
+            article_id, title, summary, content, link, src["name"],
+            extract_image(entry) or PLACEHOLDER_IMG, category, parse_published(entry), now_utc(),
+        )
+        if inserted:
+            added += 1
 
-    await db.admin_logs.insert_one({
-        "source_name": src["name"], "status": "success",
-        "message": f"Ingested {added} new articles", "created_at": now_utc().isoformat(),
-    })
-    await db.news_sources.update_one({"source_id": src.get("source_id")}, {"$set": {"last_status": "success"}})
+    await pool.execute(
+        "INSERT INTO public.admin_logs (source_name, status, message, created_at) VALUES ($1, 'success', $2, $3)",
+        src["name"], f"Ingested {added} new articles", now_utc(),
+    )
+    await pool.execute(
+        "UPDATE public.news_sources SET last_status = 'success' WHERE source_id = $1",
+        src.get("source_id"),
+    )
     return added
 
 
 async def ingest_all_sources() -> int:
-    sources = await db.news_sources.find({"active": True}, {"_id": 0}).to_list(200)
+    pool = await get_pool()
+    rows = await pool.fetch("SELECT * FROM public.news_sources WHERE active = TRUE LIMIT 200")
     total = 0
-    for src in sources:
-        total += await ingest_source(src)
+    for r in rows:
+        total += await ingest_source(dict(r))
     # mark newest article featured if none featured
-    has_featured = await db.articles.find_one({"featured": True})
+    has_featured = await pool.fetchval("SELECT 1 FROM public.articles WHERE featured = TRUE LIMIT 1")
     if not has_featured:
-        newest = await db.articles.find_one({}, sort=[("published_at", -1)])
-        if newest:
-            await db.articles.update_one({"article_id": newest["article_id"]}, {"$set": {"featured": True}})
+        newest_id = await pool.fetchval("SELECT article_id FROM public.articles ORDER BY published_at DESC LIMIT 1")
+        if newest_id:
+            await pool.execute("UPDATE public.articles SET featured = TRUE WHERE article_id = $1", newest_id)
     logger.info(f"Ingestion complete: {total} new articles")
     return total
 
@@ -1200,63 +1445,76 @@ async def ingest_all_sources() -> int:
 # ----------------------------------------------------------------------------
 
 async def seed():
-    # indexes
-    await db.users.create_index("email", unique=True)
-    await db.users.create_index("user_id", unique=True)
-    await db.articles.create_index("article_id", unique=True)
-    await db.articles.create_index("published_at")
+    pool = await get_pool()
+
+    # Bootstrap schema automatically if migrations haven't been run yet
+    has_users = await pool.fetchval("SELECT to_regclass('public.users')")
+    if not has_users:
+        schema_path = ROOT_DIR / "schema.sql"
+        if schema_path.exists():
+            await pool.execute(schema_path.read_text(encoding="utf-8"))
 
     # admin user
     admin_email = "admin@aidaily.com"
-    existing_admin = await db.users.find_one({"email": admin_email})
-    if not existing_admin:
-        await db.users.insert_one({
-            "user_id": new_id("user"),
-            "email": admin_email,
-            "name": "AI Daily Admin",
-            "password": hash_pw("Admin123!"),
-            "picture": None,
-            "is_admin": True,
-            "onboarding_completed": True,
-            "onboarding": {"user_type": "Builder", "interests": ["models", "tools"], "alert_mode": "push"},
-            "subscription": {"status": "active", "plan": "premium", "expires_at": (now_utc() + timedelta(days=3650)).isoformat()},
-            "summary_count": 0,
-            "created_at": now_utc().isoformat(),
-        })
+    await pool.execute(
+        """
+        INSERT INTO public.users (
+            user_id, email, name, password, picture, is_admin,
+            onboarding_completed, onboarding, subscription, summary_count, created_at
+        )
+        VALUES ($1, $2, 'AI Daily Admin', $3, NULL, TRUE, TRUE, $4::jsonb, $5::jsonb, 0, $6)
+        ON CONFLICT (email) DO NOTHING
+        """,
+        new_id("user"),
+        admin_email,
+        hash_pw("Admin123!"),
+        {"user_type": "Builder", "interests": ["models", "tools"], "alert_mode": "push"},
+        {"status": "active", "plan": "premium", "expires_at": (now_utc() + timedelta(days=3650)).isoformat()},
+        now_utc(),
+    )
 
     # demo / reviewer account (for Google Play & App Store review — reaches all gated screens)
     demo_email = "review@aipulse.app"
-    existing_demo = await db.users.find_one({"email": demo_email})
-    if not existing_demo:
-        await db.users.insert_one({
-            "user_id": new_id("user"),
-            "email": demo_email,
-            "name": "App Reviewer",
-            "password": hash_pw("Review2026!"),
-            "picture": None,
-            "is_admin": False,
-            "onboarding_completed": True,
-            "onboarding": {"user_type": "Enthusiast", "content_types": ["quick", "deep"], "interests": ["models", "tools", "research", "startups"], "alert_mode": "push", "frequency": "daily"},
-            "subscription": {"status": "active", "plan": "premium", "expires_at": (now_utc() + timedelta(days=3650)).isoformat()},
-            "summary_count": 0,
-            "created_at": now_utc().isoformat(),
-        })
+    await pool.execute(
+        """
+        INSERT INTO public.users (
+            user_id, email, name, password, picture, is_admin,
+            onboarding_completed, onboarding, subscription, summary_count, created_at
+        )
+        VALUES ($1, $2, 'App Reviewer', $3, NULL, FALSE, TRUE, $4::jsonb, $5::jsonb, 0, $6)
+        ON CONFLICT (email) DO NOTHING
+        """,
+        new_id("user"),
+        demo_email,
+        hash_pw("Review2026!"),
+        {"user_type": "Enthusiast", "content_types": ["quick", "deep"], "interests": ["models", "tools", "research", "startups"], "alert_mode": "push", "frequency": "daily"},
+        {"status": "active", "plan": "premium", "expires_at": (now_utc() + timedelta(days=3650)).isoformat()},
+        now_utc(),
+    )
 
     # categories
-    if await db.categories.count_documents({}) == 0:
-        await db.categories.insert_many([dict(c) for c in DEFAULT_CATEGORIES])
+    cat_count = await pool.fetchval("SELECT count(*) FROM public.categories")
+    if cat_count == 0:
+        await pool.executemany(
+            "INSERT INTO public.categories (slug, name, icon) VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING",
+            [(c["slug"], c["name"], c["icon"]) for c in DEFAULT_CATEGORIES],
+        )
 
     # sources
-    if await db.news_sources.count_documents({}) == 0:
-        for s in DEFAULT_SOURCES:
-            await db.news_sources.insert_one({
-                "source_id": new_id("src"), **s, "active": True,
-                "last_status": "pending", "created_at": now_utc().isoformat(),
-            })
+    src_count = await pool.fetchval("SELECT count(*) FROM public.news_sources")
+    if src_count == 0:
+        await pool.executemany(
+            """
+            INSERT INTO public.news_sources (source_id, name, url, category, active, last_status, created_at)
+            VALUES ($1, $2, $3, $4, TRUE, 'pending', $5)
+            """,
+            [(new_id("src"), s["name"], s["url"], s["category"], now_utc()) for s in DEFAULT_SOURCES],
+        )
 
 
 @app.on_event("startup")
 async def startup():
+    await get_pool()
     await seed()
 
     # Continuously refresh news so users get fresh articles every day.
@@ -1278,6 +1536,17 @@ async def root():
     return {"message": "AI Daily API", "status": "ok"}
 
 
+@app.get("/health")
+async def health():
+    try:
+        pool = await get_pool()
+        await pool.fetchval("SELECT 1")
+        return {"status": "ok", "database": "postgres"}
+    except Exception as e:
+        logger.error(f"Healthcheck failed: {e}")
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
+
 app.include_router(api_router)
 
 app.add_middleware(
@@ -1291,4 +1560,7 @@ app.add_middleware(
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
-    client.close()
+    global _pool
+    if _pool is not None:
+        await _pool.close()
+        _pool = None

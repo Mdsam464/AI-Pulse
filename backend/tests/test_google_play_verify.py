@@ -17,7 +17,7 @@ import requests
 import pytest
 
 
-BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://smart-headlines-8.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "http://localhost:8000").rstrip("/")
 API = f"{BASE_URL}/api"
 
 PKG_OK = "com.aipulse.app"
