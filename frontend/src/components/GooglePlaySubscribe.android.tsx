@@ -45,7 +45,13 @@ export default function GooglePlaySubscribe({ onSuccess }: { onSuccess?: () => v
             purchaseToken: purchase.purchaseToken,
           },
         });
-        await finishTransaction({ purchase, isConsumable: false });
+        if (!purchase.isAcknowledgedAndroid) {
+          try {
+            await finishTransaction({ purchase, isConsumable: false });
+          } catch {
+            /* server-side safety net also acknowledges if pending */
+          }
+        }
         await refresh();
         const pid = purchase.productId ?? pending.current.productId ?? "";
         const plan: PlanKey = pid === PLANS.annual.productId ? "annual" : "monthly";

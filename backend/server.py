@@ -1038,6 +1038,35 @@ async def verify_google_purchase(body: GoogleVerifyBody, user: dict = Depends(cu
     if state not in ("SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD"):
         raise HTTPException(status_code=402, detail="Subscription is not active")
 
+    if sub.get("acknowledgementState") == "ACKNOWLEDGEMENT_STATE_PENDING":
+        async def _acknowledge_if_still_pending():
+            await asyncio.sleep(10)
+            try:
+                def _ack_sync():
+                    c = service_account.Credentials.from_service_account_info(
+                        sa_info, scopes=["https://www.googleapis.com/auth/androidpublisher"]
+                    )
+                    client_svc = gbuild("androidpublisher", "v3", credentials=c, cache_discovery=False)
+                    latest = client_svc.purchases().subscriptionsv2().get(
+                        packageName=pkg, token=body.purchaseToken
+                    ).execute()
+                    if latest.get("acknowledgementState") == "ACKNOWLEDGEMENT_STATE_PENDING":
+                        client_svc.purchases().subscriptions().acknowledge(
+                            packageName=pkg,
+                            subscriptionId=body.productId,
+                            token=body.purchaseToken,
+                            body={},
+                        ).execute()
+                        return True
+                    return False
+
+                if await asyncio.to_thread(_ack_sync):
+                    logger.info(f"Server acknowledged Google Play subscription {body.productId}")
+            except Exception as ack_err:
+                logger.warning(f"Google Play background acknowledge skipped/failed: {ack_err}")
+
+        asyncio.create_task(_acknowledge_if_still_pending())
+
     line = (sub.get("lineItems") or [{}])[0]
     expiry = line.get("expiryTime")
     base_plan = (line.get("offerDetails") or {}).get("basePlanId") or body.productId
